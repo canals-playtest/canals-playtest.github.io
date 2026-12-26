@@ -64,6 +64,8 @@ function phrase(e, lead) {
     case "extraDraw": return `draw ${plural(n, "more card")} at the end of the turn` + each;
     case "gift": return `a ${KINDS[e.gift].label} card costing ${e.max} or less comes too, for nothing`;
     case "seat": return `open ${plural(n, "seat")} of your lodge you could reach; ${n === 1 ? "its building goes" : "their buildings go"} back to the box`;
+    case "mark": return (lead ? `lay ${n === 1 ? "a mark on an animal" : `${n} marks on animals`} in the market` : `${plural(n, "more mark")} to lay`) + each;
+    case "follow": return "do the first line of an animal in the market, then send it home";
     case "drawNow": return `draw ${plural(n, "card")} at once` + each;
     case "digDiscount": return `${n} less to dig` + each;
     case "buildDiscount": return `${n} less to build` + each;
@@ -80,7 +82,7 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 /** "Dig 1 canal" / "Hand size +1, for good" for a card's base line. */
 export function baseWords(d) {
   const fx = d.base || parseEffects(d.baseText);
-  return fx.map((e, i) => cap(phrase(e, i === 0 && ["dig", "build", "buy"].includes(e.kind)))).join(". ") + (fx.length ? "." : "");
+  return fx.map((e, i) => cap(phrase(e, e.kind === "mark" || (i === 0 && ["dig", "build", "buy"].includes(e.kind))))).join(". ") + (fx.length ? "." : "");
 }
 
 /** "Discard 2 cards" / "Discard an Earn card" / "Discard any number", or "" for no boost. */
@@ -88,6 +90,7 @@ export function boostCostWords(d) {
   const bc = d.boostCost;
   if (!bc || bc.kind === "none") return "";
   if (bc.kind === "scalar") return "Discard any number";
+  if (bc.kind === "fair") return bc.n === 1 ? "Send an animal home from the market" : `Send up to ${bc.n} animals home from the market`;
   if (bc.kind === "pair") return `Choose ${bc.n === 2 ? "two" : bc.n} other cards in your hand`;
   if (bc.kind === "colour") return `Discard ${bc.role === "earn" ? "an" : "a"} ${ROLE_WORD[bc.role]} card`;
   return `Discard ${plural(bc.n, "card")}`;
@@ -118,8 +121,11 @@ export const abilityWords = (d) => (d.abilities || []).map((a) => ABILITIES[a]).
 export function boostWords(d) {
   if (d.boostCost?.kind === "pair") return "play both at once, without their boosts; discard the rest of your hand";
   const fx = d.boost || parseEffects(d.boostText);
-  return fx.map((e) => phrase(e, false)).join(", ");
+  return fx.map((e) => phrase(e, false)).join(", ") + (d.boostCost?.kind === "fair" && d.boostCost.n > 1 ? " for each" : "");
 }
+
+/** What a mark says once it is turned up. */
+export const MARK_WORDS = { three: "3 money", two: "2 money", pearl: "a pearl", blank: "a blank" };
 
 /** A bare effect code in words: "+1P" -> "+1 pearl". */
 export function codeWords(code) {
@@ -151,6 +157,7 @@ const ANIMAL = {
   Bumblebee: "🐝", "Black Rat": "🐀", Nuthatch: "🐦", Stoat: "🦡",
   Reindeer: "🦌", "Paper Wasp": "🐝", Bear: "🐻", Sandpiper: "🐦", Lemming: "🐁", Starling: "🐦", Weasel: "🦡", Crane: "🦩",
   "Ant Queen": "🐜", Aurochs: "🐂",
+  Sparrowhawk: "🦅", Wolf: "🐺", Bellwether: "🐏", "Orb Spider": "🕷", Polecat: "🦡",
   "Wood Mouse": "🐁", "Queen Bee": "🐝", "Pine Marten": "🦡", "Wild Goose": "🦢", Peacock: "🦚",
 };
 export const animalGlyph = (name) => ANIMAL[name] || null;

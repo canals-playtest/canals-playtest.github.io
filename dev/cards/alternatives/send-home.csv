@@ -1,0 +1,7 @@
+id,deck,name,role,kind,base,boost_cost,boost,cost,pearls,vp,copies,dig_anywhere,ability,replaces,flavour,notes
+c2-buy-5,coastal-2,Sparrowhawk,Buy,Flock,Buy 1,F1,-2CC,4,,1,1,,,,The hedge goes quiet.,Send one home before you buy (docs/species-and-cards.md 9.3).
+i2-dig-3,inland-2,Wolf,Dig,Herd,Dig 2,F2,+1D,6,,1,1,,,,Everyone remembers they were leaving.,One more dig for each animal sent home.
+i2-spc-8,inland-2,Bellwether,Special,Herd,Follow 1,,,5,1,5,1,,,,"Where it goes, they go.",Takes the place of a Golden Eagle.
+c2-buy-3,,,,,,,,,,,1,,,,,Fewer copies to make room; the Guides stay as many
+i2-spc-1,,,,,,,,,,,1,,,,,
+i2-buy-1,,,,,,,,,,,1,,,,,

@@ -635,3 +635,9 @@ svg.board { touch-action: pan-y; }
 .card-lends { margin-top: .2rem; padding-top: .15rem; border-top: 1px dashed rgba(58,42,28,.35); }
 .card-set label { flex-wrap: wrap; justify-content: center; max-width: 100%; }
 .card-set select, label.field select { max-width: 100%; min-width: 0; }
+.card-acts { display: flex; flex-wrap: wrap; gap: .25rem; padding: 0 .4rem .3rem; }
+.card-acts button { flex: 1 1 auto; padding: .15rem .4rem; font-size: .75rem; min-height: 1.75rem; }
+.mark-token { position: absolute; top: 3.6rem; left: .35rem; width: 1.5rem; height: 1.5rem; display: grid; place-items: center; border-radius: 50%; background: var(--pc); color: #fff; border: 2px solid #3a2a1c; font-weight: 800; font-size: .8rem; box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.mark-token svg { width: .9rem; height: .9rem; }
+.controls .row button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 700; }
+.card-name.long { font-size: .86em; letter-spacing: -.02em; }

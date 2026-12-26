@@ -1,0 +1,7 @@
+id,deck,name,role,kind,base,boost_cost,boost,cost,vp,copies,dig_anywhere,ability,replaces,flavour,notes
+c2-buy-6,coastal-2,Orb Spider,Buy,Swarm,Buy 1. Mark 1,D1,+1MK,4,1,2,,,,Feels for the thread.,A wager on what the others want (docs/species-and-cards.md 9.8).
+i-dig-6,inland,Polecat,Dig,Warren,Dig 1. -1DC. Mark 1,,,4,,2,,,,You will know it has been here.,
+c2-dig-3,,,,,,,,,,1,,,,,Fewer copies to make room
+c2-ern-2,,,,,,,,,,1,,,,,
+i-dig-4,,,,,,,,,,2,,,,,
+i-dig-5,,,,,,,,,,2,,,,,

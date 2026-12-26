@@ -11,7 +11,7 @@ import { showRules } from "./rules.js";
 import { applyCommand } from "./commands.js";
 import { applyCardSets, CARD_SETS } from "./cardsets.js";
 import { commitmentOf } from "./dials.js";
-import { abilityWords, arrivesWords, coloursWords, lendsWords, tellsWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
+import { abilityWords, arrivesWords, MARK_WORDS, coloursWords, lendsWords, tellsWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
 import { hostTable, joinTable, makeCode, cleanCode, shareLink } from "./net.js";
 import { submitReport, flushReports, sharing, setSharing, reportingAvailable, siteVersion, siteInfo, reportStatus } from "./reports.js";
 
@@ -72,6 +72,7 @@ let undo = [];            // JSON snapshots within the current turn
 let sel = { play: null, discards: new Set() };
 let buildType = null;     // building type chosen in the picker
 let buildSlot = null;     // the lodge slot that building comes from (which Burrow, which Wharf)
+let markToken = null;     // which mark to lay next (cards that mark)
 let buyTop = false;       // put the next bought card on top of the draw pile (rule buyOnTopCost)
 let redrawing = false;    // a pearl redraw is waiting for a hand card
 let aiTimer = null;       // pending computer turn
@@ -301,7 +302,7 @@ function cardView(d, opts = {}) {
     class: `card c-${r.colour}${opts.cls ? " " + opts.cls : ""}`, "data-key": opts.key || null,
     title: tip || null, onclick: opts.onclick || null,
   },
-    h("div", { class: "card-band", style: band }, icon(ROLE_ICON[d.role] || "i-special"), h("span", { class: "card-name" }, displayName(d)),
+    h("div", { class: "card-band", style: band }, icon(ROLE_ICON[d.role] || "i-special"), h("span", { class: `card-name${displayName(d).split(" ").some((w) => w.length > 9) ? " long" : ""}` }, displayName(d)),
       d.pearls ? h("span", { class: "card-pearls", title: `and ${d.pearls} pearl${d.pearls === 1 ? "" : "s"}` }, Array.from({ length: d.pearls }, () => icon("i-pearl"))) : null,
       d.cost ? h("span", { class: "card-cost", title: `costs ${d.cost}` }, icon("i-coin"), h("b", {}, d.cost)) : null),
     h("div", { class: "card-art", "aria-hidden": "true" },
@@ -322,6 +323,8 @@ function cardView(d, opts = {}) {
       d.lends ? h("div", { class: "card-lends", title: "When this card is discarded to boost another, that turn gets this too." }, h("b", {}, "Lends: "), showCodes ? chips(d.lendsText) : lendsWords(d)) : null,
       d.flavour && !opts.compact ? h("div", { class: "card-flavour" }, d.flavour) : null),
     h("div", { class: "card-foot" }, h("span", {}, showCodes ? d.id : deckWord(d.deck)), d.vp ? h("span", { class: "vp", title: `${d.vp} VP: the Deck current counts it` }, icon("i-vp"), d.vp) : null),
+    opts.buttons?.length ? h("div", { class: "card-acts" }, opts.buttons) : null,
+    opts.mark || null,
     opts.badge ? h("span", { class: "badge" }, opts.badge) : null);
 }
 
@@ -951,6 +954,7 @@ function poolLine(pool) {
     ["digDiscount", "−dig cost", "i-dig"], ["buildDiscount", "−build cost", "i-build"], ["buyDiscount", "−card cost", "i-buy"],
     ["trashAny", "trash (hand/discard)", "i-trash"], ["trashHand", "trash (hand)", "i-trash"], ["trashDiscard", "trash (discard)", "i-trash"], ["extraDraw", "extra draw", "i-hand"],
     ["gift", "a free animal", "i-buy"], ["seat", "lodge seat to open", "i-build"],
+    ["home", "animal to send home", "i-buy"], ["follow", "animal to follow", "i-special"], ["mark", "mark to lay", "i-buy"],
   ].filter(([k]) => pool[k] > 0);
   return items.length ? items.map(([k, l, ic]) => h("span", { class: "pill action-pill" }, icon(ic), ` ${l} ×${pool[k]}`)) : h("span", { class: "muted" }, "nothing left to do — end your turn");
 }
@@ -961,8 +965,10 @@ function previewEffects(d, n, others = []) {
   if (!pair && n) for (const [k, v] of Object.entries(lent(others))) fx[k] = (fx[k] || 0) + v;
   const names = { drawNow: "cards drawn at once", money: "money", income: "income", keys: "keys", handSize: "hand size", dig: "dig", build: "build", buy: "buy",
     digDiscount: "−dig cost", buildDiscount: "−build cost", buyDiscount: "−card cost", trashAny: "trash", trashHand: "trash (hand)",
-    trashDiscard: "trash (discard)", extraDraw: "extra draw", pearl: "pearl", pearlTrack: "pearl track" };
-  return Object.entries(fx).map(([k, v]) => `${names[k] || k} ${v > 0 ? "+" : ""}${v}`).join(", ") || "no effect";
+    trashDiscard: "trash (discard)", extraDraw: "extra draw", pearl: "pearl", pearlTrack: "pearl track",
+    mark: "mark to lay", follow: "animal to follow" };
+  const fair = d.boostCost.kind === "fair" ? `. Then, if you like: ${boostCostWords(d).replace(/^S/, "s")} → ${boostWords(d)}` : "";
+  return (Object.entries(fx).map(([k, v]) => `${names[k] || k} ${v > 0 ? "+" : ""}${v}`).join(", ") || "no effect") + fair;
 }
 
 /** The map key starts open on wide screens, and then stays as the player left it. */
@@ -1106,10 +1112,10 @@ function renderGame(newTurn = false) {
       const pays = legalDiscards(d, others), wasted = held && !pair && n > 0 && !pays;
       const legal = pair ? pays : held ? n === held.n : legalDiscardCount(d, n);
       const left = pair && n ? p.hand.length - 1 - n : 0;
-      const need = pair ? "Click two other cards: both are played at once, without their boosts, and the rest of your hand is discarded." : bc.kind === "threshold" ? `Boost: discard exactly ${bc.n}.` : bc.kind === "scalar" ? "Boost: discard any number — scales per card." : noDiscards(d) ? "It works alone: the rest of your hand is discarded, and lends nothing." : "No boost on this card.";
+      const need = bc.kind === "fair" ? "Its boost is paid from the market, not from your hand: play it first." : pair ? "Click two other cards: both are played at once, without their boosts, and the rest of your hand is discarded." : bc.kind === "threshold" ? `Boost: discard exactly ${bc.n}.` : bc.kind === "scalar" ? "Boost: discard any number — scales per card." : noDiscards(d) ? "It works alone: the rest of your hand is discarded, and lends nothing." : "No boost on this card.";
       controls = h("div", { class: "controls" },
         held ? dialLine(held, p, n) : null,
-        h("p", {}, h("b", {}, displayName(d)), " — ", need, bc.kind !== "none" && !pair ? " Click other cards to discard them." : ""),
+        h("p", {}, h("b", {}, displayName(d)), " — ", need, bc.kind !== "none" && bc.kind !== "fair" && !pair ? " Click other cards to discard them." : ""),
         h("p", { class: legal ? "" : "warn" }, wasted && legal ? [h("span", { class: "warn" }, "These discards do not pay the boost. "), `Gives: ${previewEffects(d, 0)}`]
           : legal ? `Gives: ${previewEffects(d, n, others)}` : held && !pair ? `Choose ${held.n} card${held.n === 1 ? "" : "s"} to discard: ${n} so far.` : pair ? `Two cards at most, and not another ${displayName(d)}.` : `Can't discard ${n} for this boost.`),
         h("div", { class: "row" },
@@ -1145,6 +1151,9 @@ function renderGame(newTurn = false) {
       h("div", { class: "row wrap" }, poolLine(t.pool)),
       pearlMenu(p),
       t.pool.gift > 0 && t.gift ? h("p", { class: "hint" }, giftHere() ? `A ${KINDS[t.gift.of].label} card costing ${t.gift.max} or less comes for nothing: click one marked "comes free" in the market.` : `No ${KINDS[t.gift.of].label} card costing ${t.gift.max} or less is in the market now, so nobody comes with it.`) : null,
+      t.pool.home > 0 ? h("p", { class: "hint" }, homeHere() ? [h("b", {}, "Send home: "), `${boostWords(state.defs[t.homeFor])}. Press "Send home" on an animal in the market; it leaves the game, and another takes its place.`] : "You have nothing left to buy, so sending an animal home would give you nothing.") : null,
+      t.pool.follow > 0 ? h("p", { class: "hint" }, h("b", {}, "Follow: "), 'press "Follow" on an animal in the market. You do its first line, and it leaves the game.') : null,
+      t.pool.mark > 0 ? markPicker(p) : null,
       E.seatChoices(state).length ? [h("p", {}, h("b", {}, "Open a seat of your lodge. "), "Its craft and income are yours, and its building goes back to the box."),
         h("div", { class: "row wrap" }, E.seatChoices(state).map((id) => {
           const w = slotWords(state.current, E.techSlot(state, id));
@@ -1178,10 +1187,18 @@ function renderGame(newTurn = false) {
   const row = (cards, offset) => h("div", { class: "hand" }, cards.map((uid, i) => {
     const d = E.def(state, uid), slot = offset + i;
     const top = buyTop && topExtra !== null;
-    if (acting && E.canTakeGift(state, slot).ok) return cardView(d, { key: `c${uid}`, cls: "clickable buyable", badge: "comes free", onclick: () => act({ type: "gift", slot }) });
+    // What else a card played lets you do to an animal in the market, and the mark on it.
+    const press = (label, title, cmd) => h("button", { title, onclick: (e) => { e.stopPropagation(); act(cmd); } }, label);
+    const buttons = !acting ? [] : [
+      E.canSendHome(state, slot).ok ? press("Send home", "It leaves the game, and another takes its place", { type: "home", slot }) : null,
+      E.canFollow(state, slot).ok ? press("Follow", "Do its first line; then it leaves the game", { type: "follow", slot }) : null,
+      E.canMark(state, slot, markChoice(p)).ok ? press("Mark", `Lay your mark (${MARK_WORDS[markChoice(p)]}) on it, face down`, { type: "mark", slot, token: markChoice(p) }) : null,
+    ].filter(Boolean);
+    const mark = markOn(uid, me ? vi : null);
+    if (acting && E.canTakeGift(state, slot).ok) return cardView(d, { key: `c${uid}`, cls: "clickable buyable", badge: "comes free", buttons, mark, onclick: () => act({ type: "gift", slot }) });
     const ok = canBuy && E.canBuy(state, slot, top).ok;
     const cost = canBuy ? E.buyCost(state, uid) + (top ? topExtra : 0) : d.cost;
-    return cardView(d, { key: `c${uid}`, cls: ok ? "clickable buyable" : canBuy ? "dim" : "",
+    return cardView(d, { key: `c${uid}`, buttons, mark, cls: ok ? "clickable buyable" : canBuy ? "dim" : "",
       badge: canBuy ? `pay ${cost}${d.pearls ? ` + ${d.pearls} pearl${d.pearls === 1 ? "" : "s"}` : ""}` : (i === 0 && leavesNext(offset === 0 ? "coastal" : "inland") ? "leaves next" : null),
       onclick: ok ? () => { buyTop = false; act({ type: "buy", slot, ...(top ? { top: true } : {}) }); } : null });
   }), cards.length ? null : h("div", { class: "card empty" }, "—"));
@@ -1235,7 +1252,7 @@ function renderGame(newTurn = false) {
     h("div", { class: "tab-row", role: "tablist" }, [["players", "Players"], ["market", "Market"], ["log", "Log"], ["key", "Map key"]].map(([k, l]) =>
       h("button", { role: "tab", class: "tab" + (tab === k ? " on" : ""), "aria-selected": tab === k ? "true" : "false",
         onclick: () => { store.set("canals.tab", k); renderGame(); } }, l,
-        k === "market" && (canBuy || (acting && giftHere())) ? h("span", { class: "dot-new", title: "you can buy" }) : null))),
+        k === "market" && (canBuy || (acting && (giftHere() || homeHere() || t.pool.follow > 0 || t.pool.mark > 0))) ? h("span", { class: "dot-new", title: "you can buy" }) : null))),
     h("div", { class: "tab-body" }, tab === "players" ? others : tab === "log" ? logView : tab === "market" ? markets : boardLegend(state)));
 
   const mine = me ? myPanel(me, vi) : null;
@@ -1456,6 +1473,9 @@ function lastTurnSummary(i) {
   if (n("dig").length) bits.push(`dug ${n("dig").length} canal${n("dig").length > 1 ? "s" : ""}`);
   for (const b of n("build")) bits.push(`built a ${rename(state.buildingTypes.find((x) => x.id === b.building)?.name || "building")}`);
   for (const b of n("buy")) bits.push(`bought ${state.defs[b.card]?.name || "a card"}`);
+  for (const b of n("home")) bits.push(`sent ${state.defs[b.card]?.name || "an animal"} home`);
+  for (const b of n("follow")) bits.push(`followed ${state.defs[b.card]?.name || "an animal"}`);
+  for (const b of n("mark")) bits.push(`marked ${state.defs[b.card]?.name || "an animal"}`);
   const f = n("forage")[0];
   if (f) bits.push(`foraged ${f.money} money`);
   return { rec, text: bits.join(", ") || "passed" };
@@ -1718,6 +1738,9 @@ function promptBar(acting, p, at = state.current) {
     const pool = t.pool, todo = [];
     if (pool.dig > 0) todo.push(`click a dashed border to dig (${pool.dig} left${pool.freeDig ? `, ${pool.freeDig} of them free from your Burrow` : ""})`);
     if (pool.build > 0) todo.push(`click a highlighted hex to build (${pool.build} left)`);
+    if (pool.follow > 0) todo.push("follow an animal in the market");
+    if (homeHere()) todo.push(`send an animal home from the market (${pool.home} left, if you like)`);
+    if (pool.mark > 0 && E.tokensOf(p).length) todo.push(`lay a mark in the market (${pool.mark} left)`);
     if (pool.gift > 0 && giftHere()) todo.push("click the animal that comes free");
     if (E.seatChoices(state).length) todo.push("choose a lodge seat to open");
     if (pool.buy > 0) todo.push(`click a market card to buy (${pool.buy} left)`);
@@ -1760,11 +1783,36 @@ function settingsMenu() {
 /** Is there an animal in the market that may come for nothing? */
 const giftHere = () => E.marketCards(state).some((_, i) => E.canTakeGift(state, i).ok);
 
+/** May the card played still send somebody home? */
+const homeHere = () => E.marketCards(state).some((_, i) => E.canSendHome(state, i).ok);
+
+/** The mark chosen to lay, or the first the player still has. */
+const markChoice = (p) => (E.tokensOf(p).includes(markToken) ? markToken : E.tokensOf(p)[0]);
+
+/** Choose which of your marks goes down next. */
+function markPicker(p) {
+  const left = E.tokensOf(p);
+  if (!left.length) return h("p", { class: "hint" }, "All your marks are spent or lying in the market.");
+  return [h("p", { class: "hint" }, h("b", {}, "Lay a mark: "), 'choose one, then press "Mark" on an animal. If another family hires it, sends it home or marks it, you get what the mark says. Hire it yourself and you only take the mark back.'),
+    h("div", { class: "row wrap" }, left.map((x) => h("button", { class: x === markChoice(p) ? "on" : "", "aria-pressed": String(x === markChoice(p)), onclick: () => { markToken = x; renderGame(); } }, MARK_WORDS[x])))];
+}
+
+/** The mark lying on a market card. Its owner, if they are the one looking, sees what it says. */
+function markOn(uid, viewer) {
+  const m = state.marks?.[uid];
+  if (!m) return null;
+  const mine = m.p === viewer && m.token, o = state.players[m.p];
+  return h("span", { class: "mark-token", style: `--pc:${o.colour}`, title: mine ? `Your mark: ${MARK_WORDS[m.token]}, if another family takes this animal` : `${whose(o.name)} mark, face down: take this animal and they get what it says` },
+    mine ? { three: "3", two: "2", pearl: icon("i-pearl"), blank: "–" }[m.token] : "?");
+}
+
 /** End turn, asking once when actions would go unused. */
 function endTurnButton(pool) {
   const left = ["dig", "build", "buy"].filter((k) => pool[k] > 0).map((k) => `${pool[k]} ${k}`);
   if (pool.gift > 0 && giftHere()) left.push("a free animal");
   if (E.seatChoices(state).length) left.push("a lodge seat");
+  if (pool.follow > 0) left.push("an animal to follow");
+  if (pool.mark > 0 && E.tokensOf(E.currentPlayer(state)).length) left.push("a mark");
   if (!left.length) return h("button", { class: "primary", onclick: () => act({ type: "end" }) }, "End turn");
   const b = confirmButton("End turn", `Leave ${left.join(", ")} unused? Click again`, () => act({ type: "end" }));
   b.classList.remove("ghost"); b.classList.add("primary");
@@ -2042,7 +2090,8 @@ function pushState() {
     const i = seatOfConn(conn), you = i >= 0 ? i : null;
     // Dials stay secret until they are turned up: a guest's device is told only that the others are set.
     const shown = committing() ? { ...state, commits: state.commits.map((c, k) => (k === you || !c ? c : { hidden: true })) } : state;
-    return { t: "state", state: shown, you, seats, undoable };
+    // So do the marks in the market: only their owner's device is told what they say.
+    return { t: "state", state: E.coverMarks(shown, you), you, seats, undoable };
   });
 }
 

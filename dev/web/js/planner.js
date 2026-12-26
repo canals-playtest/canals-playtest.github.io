@@ -45,6 +45,7 @@ export function determinize(g, me, rnd) {
     const n = p.hand.length, all = sh([...p.hand, ...p.draw]);
     p.hand = all.slice(0, n); p.draw = all.slice(n);
   });
+  E.redealMarks(g, me, rnd);
   // Market decks: shuffled within each run of one tier, so tier 2 stays under tier 1.
   for (const k of ["stack", "inland"]) {
     const pile = g.market[k];

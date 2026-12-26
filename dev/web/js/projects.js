@@ -87,6 +87,7 @@ export function sampleWorld(st, me, memory, seed) {
       pile[pile.indexOf(card)] = p.hand[0]; p.hand[0] = card;
     }
   });
+  E.redealMarks(g, me, rnd);
   // The market decks. An expert knows what is left and shuffles within each tier.
   // The others deal the hidden cards afresh from the tier's full list.
   let pool = null;

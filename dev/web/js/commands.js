@@ -11,6 +11,9 @@
 //   { type: "build", hex, kind }                   build a building of type `kind`
 //   { type: "buy", slot }                          buy the market card in `slot`
 //   { type: "gift", slot }                         take a market card that comes free with one just hired
+//   { type: "home", slot }                         send a market card home to pay a boost
+//   { type: "follow", slot }                       do a market card's first line, then send it home
+//   { type: "mark", slot, token }                  lay a mark on a market card, face down
 //   { type: "seat", slot }                         open a lodge seat a card just hired gives you
 //   { type: "trash", uid, from: "hand"|"discard" }
 //   { type: "pearl", kind: "money"|"redraw"|"action", uid }
@@ -36,7 +39,8 @@ export function validCommand(cmd) {
     case "dig": return str(cmd.edge);
     case "build": return str(cmd.hex) && (cmd.kind === undefined || str(cmd.kind)) && (cmd.slot === undefined || str(cmd.slot));
     case "buy": return int(cmd.slot) && (cmd.top === undefined || typeof cmd.top === "boolean");
-    case "gift": return int(cmd.slot);
+    case "gift": case "home": case "follow": return int(cmd.slot);
+    case "mark": return int(cmd.slot) && Object.hasOwn(E.MARKS, String(cmd.token));
     case "seat": return str(cmd.slot);
     case "forage": return cmd.uid === "hand" || card(cmd.uid);
     case "trash": return card(cmd.uid) && (cmd.from === "hand" || cmd.from === "discard");
@@ -70,6 +74,9 @@ export function applyCommand(state, cmd) {
     case "build": res = E.build(state, cmd.hex, cmd.kind, cmd.slot); break;
     case "buy": res = E.buy(state, cmd.slot, !!cmd.top); reveals = true; break;
     case "gift": res = E.takeGift(state, cmd.slot); reveals = true; break;
+    case "home": res = E.sendHome(state, cmd.slot); reveals = true; break;
+    case "follow": res = E.follow(state, cmd.slot); reveals = true; break;
+    case "mark": reveals = !!state.marks?.[E.marketCards(state)[cmd.slot]]; res = E.mark(state, cmd.slot, cmd.token); break;   // another's mark turned up
     case "seat": res = E.openSeat(state, cmd.slot); break;
     case "trash": res = E.trash(state, cmd.uid, cmd.from); break;
     case "pearl": res = E.spendPearl(state, cmd.kind, cmd.uid); reveals = cmd.kind === "redraw" || cmd.kind === "reserve"; break;

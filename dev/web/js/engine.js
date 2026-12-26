@@ -530,6 +530,7 @@ export function cloneState(state, rng) {
     supply: state.supply, crossings: state.crossings, tokenClaimed: state.tokenClaimed, capstones: state.capstones || {}, prizes: state.prizes || {}, players: state.players, market: state.market, trash: state.trash, turn: state.turn, wear: state.wear || {} });
   Object.assign(c, deep);
   if (state.commits) c.commits = [...state.commits];
+  if (state.marks) c.marks = structuredClone(state.marks);
   if (rng !== undefined) c.rng = (rng >>> 0) || 1;
   return c;
 }
@@ -1013,6 +1014,8 @@ export function playCard(state, uid, discardUids = [], board = null) {
   const lenders = pair || alone || wasted ? [] : discardUids.map((u) => def(state, u)).filter((x) => x.lends);
   for (const [k, n] of Object.entries(lent(lenders))) fx[k] = (fx[k] || 0) + n;
   if (lenders.length) p.stats.lent = (p.stats.lent || 0) + lenders.length;
+  // A boost paid from the fair: animals sent home while the card is resolved (sendHome).
+  if (!board && !pair && d.boostCost.kind === "fair") { t.pool.home = d.boostCost.n; t.homeFor = d.id; }
   t.effects = fx;
   p.stats.turns++;
   p.stats.playedByRole[d.role] = (p.stats.playedByRole[d.role] || 0) + 1;
@@ -1808,6 +1811,7 @@ export function buy(state, slot, top = false) {
   p.money -= cost; p.stats.spent += cost; p.stats.buys++;
   const pearls = d.pearls || 0;
   if (pearls) { p.pearls -= pearls; p.stats.pearlsSpent = (p.stats.pearlsSpent || 0) + pearls; }
+  turnUpMark(state, uid, state.current);
   const toHand = !!t.abilities?.includes("tohand");   // card ability: it comes to your hand
   const fleeting = !!d.abilities?.includes("fleeting");
   if (fleeting) state.trash.push(uid);
@@ -1856,6 +1860,7 @@ export function takeGift(state, slot) {
   if (!ok.ok) return ok;
   const t = state.turn, p = currentPlayer(state), uid = marketCards(state)[slot], d = def(state, uid);
   t.pool.gift--;
+  turnUpMark(state, uid, state.current);
   p.stats.buys++;
   (d.abilities?.includes("fleeting") ? state.trash : p.discard).push(uid);
   leaveMarket(state, slot);
@@ -1863,6 +1868,143 @@ export function takeGift(state, slot) {
   log(state, `${displayName(d)} comes too, for nothing.`);
   arrive(state, d);
   return OK;
+}
+
+// --------------------------------------------------------------------------- //
+// Sending home from the fair, and marks in it (docs/species-and-cards.md 15, 16)
+// --------------------------------------------------------------------------- //
+
+/** Whether a market slot shows a card in a fair, not one somebody reserved. */
+const inFair = (state, slot) => Number.isInteger(slot) && slot >= 0 && slot < state.market.display.length + state.market.inlandDisplay.length;
+
+/** An animal goes home: out of the game, and another takes its place. */
+function sendAway(state, slot) {
+  const uid = marketCards(state)[slot], p = currentPlayer(state);
+  turnUpMark(state, uid, state.current);
+  state.market.gone.push(uid);
+  p.stats.sentHome = (p.stats.sentHome || 0) + 1;
+  leaveMarket(state, slot);
+}
+
+/** May the card played send this animal home to pay its boost? */
+export function canSendHome(state, slot) {
+  const t = state.turn;
+  if (t?.phase !== "resolve" || !((t.pool.home || 0) > 0)) return fail("nobody to send home");
+  if (!inFair(state, slot)) return fail("not an animal in the market");
+  // What it pays for must still be of use: "2 off a card" is for before you buy.
+  if (state.defs[t.homeFor].boost.every((e) => e.kind === "buyDiscount") && !((t.pool.buy || 0) > 0)) return fail("send it home before you buy");
+  return OK;
+}
+
+/** Send it home; the boost of the card played comes once for it. */
+export function sendHome(state, slot) {
+  const ok = canSendHome(state, slot);
+  if (!ok.ok) return ok;
+  const t = state.turn, p = currentPlayer(state), d = def(state, marketCards(state)[slot]), fx = {};
+  t.pool.home--;
+  for (const e of state.defs[t.homeFor].boost) fx[e.kind] = (fx[e.kind] || 0) + e.n;
+  t.actions.push({ type: "home", card: d.id });
+  log(state, `${p.name} sends ${displayName(d)} home from the market.`);
+  sendAway(state, slot);
+  applyEffects(state, p, fx);
+  return OK;
+}
+
+/** May this animal be followed: its first line done, and then sent home (the Bellwether)? */
+export function canFollow(state, slot) {
+  const t = state.turn;
+  if (t?.phase !== "resolve" || !((t.pool.follow || 0) > 0)) return fail("nobody to follow");
+  if (!inFair(state, slot)) return fail("not an animal in the market");
+  return def(state, marketCards(state)[slot]).base.length ? OK : fail("it has no first line to follow");
+}
+
+/** Do its first line, as when two cards are played at once: no boost, but what it may do holds. Then it goes home. */
+export function follow(state, slot) {
+  const ok = canFollow(state, slot);
+  if (!ok.ok) return ok;
+  const t = state.turn, p = currentPlayer(state), d = def(state, marketCards(state)[slot]);
+  t.pool.follow--;
+  if (d.digAnywhere) t.digAnywhere = t.digAnywhere && t.digAnywhere !== d.digAnywhere ? "any" : d.digAnywhere;
+  const may = (d.abilities || []).filter((a) => a !== "oneday" && a !== "fleeting");
+  if (may.length) t.abilities = [...new Set([...(t.abilities || []), ...may])];
+  if (may.includes("alone")) { t.discards = [...t.discards, ...p.hand]; p.stats.discarded += p.hand.length; p.discard.push(...p.hand); p.hand = []; }
+  t.actions.push({ type: "follow", card: d.id });
+  log(state, `${p.name} follows ${displayName(d)}, and it goes home.`);
+  sendAway(state, slot);
+  applyEffects(state, p, resolveEffects(d, 0));
+  return OK;
+}
+
+/**
+ * The four marks a family has, face down until another family hires, sends home
+ * or marks the animal one lies on: then its owner takes what it says, and it is
+ * spent. Hired by its owner, or gone by itself, it goes back to them unused.
+ * state.marks: market card uid -> { p, token }. A player's `tokens` are those
+ * still in hand (none written until the first is laid).
+ */
+export const MARKS = { three: { money: 3 }, two: { money: 2 }, pearl: { pearl: 1 }, blank: {} };
+export const tokensOf = (p) => p.tokens || Object.keys(MARKS);
+
+export function canMark(state, slot, token = tokensOf(currentPlayer(state))[0]) {
+  const t = state.turn;
+  if (t?.phase !== "resolve" || !((t.pool.mark || 0) > 0)) return fail("no mark to lay");
+  if (!inFair(state, slot)) return fail("not an animal in the market");
+  if (!token || !tokensOf(currentPlayer(state)).includes(token)) return fail("you have no such mark left");
+  return state.marks?.[marketCards(state)[slot]]?.p === state.current ? fail("your mark is on it already") : OK;
+}
+
+/** Lay one of your marks on an animal in the market. One mark a card: another family's there is turned up first. */
+export function mark(state, slot, token) {
+  const ok = canMark(state, slot, token);
+  if (!ok.ok) return ok;
+  const t = state.turn, p = currentPlayer(state), uid = marketCards(state)[slot], d = def(state, uid);
+  t.pool.mark--;
+  log(state, `${p.name} lays a mark on ${displayName(d)}.`);
+  turnUpMark(state, uid, state.current);
+  p.tokens = tokensOf(p).filter((x) => x !== token);
+  (state.marks ||= {})[uid] = { p: state.current, token };
+  p.stats.marks = (p.stats.marks || 0) + 1;
+  t.actions.push({ type: "mark", card: d.id });
+  return OK;
+}
+
+/** The marked animal is taken by seat `by` (null: it walked off): pay the mark, or hand it back. */
+function turnUpMark(state, uid, by) {
+  const m = state.marks?.[uid];
+  if (!m) return;
+  delete state.marks[uid];
+  const o = state.players[m.p], name = displayName(def(state, uid));
+  if (by === null || by === m.p) {
+    o.tokens = Object.keys(MARKS).filter((x) => x === m.token || o.tokens.includes(x));   // in their own order, which tells nothing
+    log(state, `${o.name} takes back the mark on ${name}, unseen.`);
+    return;
+  }
+  const { money = 0, pearl = 0 } = MARKS[m.token];
+  const got = Math.min(pearl, Math.max(0, pearlCapOf(state, o) - (o.pearls || 0)));
+  if (money) gain(o, money);
+  if (got) o.pearls = (o.pearls || 0) + got;
+  o.stats.marksPaid = (o.stats.marksPaid || 0) + 1;
+  log(state, `${o.name}'s mark on ${name} is turned up: ${money ? `${money} money` : pearl ? (got ? "a pearl" : "a pearl, but there is no room for it") : "a blank"}.`);
+}
+
+/** The game as seat `you` may see it: the others' marks face down, whether laid or in hand. */
+export function coverMarks(state, you) {
+  if (!state.marks && !state.players.some((p) => p.tokens)) return state;
+  return { ...state,
+    marks: Object.fromEntries(Object.entries(state.marks || {}).map(([uid, m]) => [uid, m.p === you ? m : { p: m.p, token: null }])),
+    players: state.players.map((p, i) => (i === you || !p.tokens ? p : { ...p, tokens: p.tokens.map(() => null) })) };
+}
+
+/** In a copy of the game: the others' marks dealt again at random among those not yet spent. */
+export function redealMarks(state, me, rnd) {
+  const laid = Object.values(state.marks || {});
+  state.players.forEach((p, i) => {
+    const out = laid.filter((m) => m.p === i);
+    if (i === me || !out.length) return;
+    const all = [...p.tokens, ...out.map((m) => m.token)];
+    for (const m of out) m.token = all.splice(Math.floor(rnd() * all.length), 1)[0];
+    p.tokens = Object.keys(MARKS).filter((x) => all.includes(x));
+  });
 }
 
 /** Lodge seats a card may open for you: within reach, without a leap. */
@@ -1994,6 +2136,7 @@ export function spendPearl(state, kind, uid) {
     const m = state.market, slot = Number(uid);
     if (!(slot >= 0 && slot < m.display.length + m.inlandDisplay.length)) return fail("not a display card");
     const card = slot < m.display.length ? m.display.splice(slot, 1)[0] : m.inlandDisplay.splice(slot - m.display.length, 1)[0];
+    turnUpMark(state, card, state.current);
     (p.reserved ||= []).push(card);
     restock(state);
     log(state, `${p.name} spends a pearl to reserve ${displayName(def(state, card))}.`);
@@ -2115,6 +2258,7 @@ function endRound(state) {
     for (const [disp, where] of [[m.display, "coastal"], [m.inlandDisplay, "inland"]]) {
       if (!disp.length || (clock === "unbought" && m.bought[where])) continue;
       const uid = disp.shift();     // the oldest card leaves the game
+      turnUpMark(state, uid, null);
       m.gone.push(uid);
       log(state, `Market clock: ${displayName(def(state, uid))} leaves the ${where} display.`);
     }

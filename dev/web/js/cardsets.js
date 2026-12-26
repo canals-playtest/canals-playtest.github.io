@@ -7,6 +7,8 @@
 //   two-colours: that set, with docs/species-and-cards.md 9.2 and 9.5 over it (12)
 //   four-kinds: that set, with the kinds of 3.2 and the animals that lend over it (13)
 //   arrives: that set, with the animals that arrive and tell over it (14)
+//   send-home: that set, with three animals that send others home from the fair (15)
+//   marks: that set, with two animals that lay face-down marks in the fair (16)
 
 /** The card rows with a set laid over them: replaced cards out, new cards in. */
 export function applyCardSet(rows, set) {
@@ -31,4 +33,8 @@ export const CARD_SETS = {
     files: ["cards/alternatives/six-animals.csv", "cards/alternatives/two-colours.csv", "cards/alternatives/kinds.csv", "cards/alternatives/lends.csv"] },
   arrives: { name: "All of those, and animals that arrive with a gift or tell a tale (test)",
     files: ["cards/alternatives/six-animals.csv", "cards/alternatives/two-colours.csv", "cards/alternatives/kinds.csv", "cards/alternatives/lends.csv", "cards/alternatives/arrives.csv"] },
+  "send-home": { name: "All of those, and animals sent home from the market (test)",
+    files: ["cards/alternatives/six-animals.csv", "cards/alternatives/two-colours.csv", "cards/alternatives/kinds.csv", "cards/alternatives/lends.csv", "cards/alternatives/arrives.csv", "cards/alternatives/send-home.csv"] },
+  marks: { name: "All of those, and marks laid in the market (test)",
+    files: ["cards/alternatives/six-animals.csv", "cards/alternatives/two-colours.csv", "cards/alternatives/kinds.csv", "cards/alternatives/lends.csv", "cards/alternatives/arrives.csv", "cards/alternatives/send-home.csv", "cards/alternatives/marks.csv"] },
 };

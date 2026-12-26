@@ -10,7 +10,7 @@ export const ROLES = {
 };
 
 // "Earn 1" means "collect income once" (docs/economy.md), the same grammar as "Dig 1".
-const ACTION_WORDS = { dig: "dig", build: "build", buy: "buy", earn: "earn" };
+const ACTION_WORDS = { dig: "dig", build: "build", buy: "buy", earn: "earn", mark: "mark", follow: "follow" };
 /** The four kinds of animal (docs/species-and-cards.md 3.2): how a card behaves, beside its colour. */
 export const KINDS = {
   flock: { label: "Flock", habit: "They go together" },
@@ -24,8 +24,9 @@ const ROLE_LETTER = { D: "dig", B: "build", C: "buy", E: "earn", S: "special" };
 // code suffix -> effect kind
 // P: a pearl, taken at the end of the turn; PT: spaces on the pearl track, as if
 // that many more cards were kept (docs/core-loop.md). N: cards drawn at once. L: a lodge
-// seat opened (its building goes back to the box).
-const PLUS = { M: "money", I: "income", H: "extraDraw", S: "handSize", C: "buy", D: "dig", B: "build", K: "keys", E: "earn", P: "pearl", PT: "pearlTrack", N: "drawNow", L: "seat" };
+// seat opened (its building goes back to the box). MK: a mark laid on a market card.
+// "Follow 1": do the first line of an animal in the market, then send it home.
+const PLUS = { M: "money", I: "income", H: "extraDraw", S: "handSize", C: "buy", D: "dig", B: "build", K: "keys", E: "earn", P: "pearl", PT: "pearlTrack", N: "drawNow", L: "seat", MK: "mark" };
 const MINUS = { CC: "buyDiscount", DC: "digDiscount", BC: "buildDiscount" };
 const TRASH = { T: "trashAny", TH: "trashHand", TD: "trashDiscard" };
 
@@ -99,6 +100,8 @@ export function parseTells(text, errors = []) {
  * "XD" = discard one card of that colour (XD dig, XB build, XC buy, XE earn, XS special),
  * "P2" = not a boost: name up to two other cards in hand and play them together
  * (their base lines only); the rest of the hand is discarded.
+ * "F2" = paid from the fair, not the hand: once played, send up to two animals
+ * home from the market, and the boost comes for each.
  */
 export function parseBoostCost(text, errors = []) {
   const t = (text || "").trim();
@@ -110,6 +113,8 @@ export function parseBoostCost(text, errors = []) {
   if (x) return { kind: "colour", n: 1, role: ROLE_LETTER[x[1]] };
   const p = t.match(/^P(\d+)$/);
   if (p) return { kind: "pair", n: Number(p[1]) };
+  const f = t.match(/^F(\d+)$/);
+  if (f) return { kind: "fair", n: Number(f[1]) };
   errors.push(`unrecognised boost cost '${t}'`);
   return { kind: "none", n: 0 };
 }

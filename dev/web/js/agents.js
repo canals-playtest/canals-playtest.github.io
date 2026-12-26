@@ -108,6 +108,11 @@ export function randomTurn(s, rnd) {
     for (const hk of Object.keys(s.board.hexes)) for (const bt of s.buildingTypes) if (E.canBuild(s, hk, bt.id).ok) opts.push(() => E.build(s, hk, bt.id));
     E.marketCards(s).forEach((_, i) => E.canTakeGift(s, i).ok && opts.push(() => E.takeGift(s, i)));
     for (const x of E.seatChoices(s)) opts.push(() => E.openSeat(s, x));
+    if (s.turn.pool.home > 0 || s.turn.pool.follow > 0 || s.turn.pool.mark > 0) E.marketCards(s).forEach((_, i) => {
+      if (E.canSendHome(s, i).ok) opts.push(() => E.sendHome(s, i));
+      if (E.canFollow(s, i).ok) opts.push(() => E.follow(s, i));
+      for (const x of E.tokensOf(p)) if (E.canMark(s, i, x).ok) opts.push(() => E.mark(s, i, x));
+    });
     E.marketCards(s).forEach((_, i) => E.canBuy(s, i).ok && opts.push(() => E.buy(s, i, rnd() < 0.3 && E.canBuy(s, i, true).ok)));
     for (const u of p.discard) if (E.canTrash(s, u, "discard").ok && rnd() < 0.3) opts.push(() => E.trash(s, u, "discard"));
     if (!opts.length) break;
@@ -267,6 +272,60 @@ export function bestGift(s) {
   return best;
 }
 
+/** How much the table is likely to want a market card: its price, more for a Guide. */
+const appeal = (d) => d.cost + 2 * (d.pearls || 0) + (d.role === "special" ? 5 : 0) + d.vp;
+/** Another family's mark on a market card: taking it pays them something unseen. */
+export const rivalMark = (s, uid) => !!s.marks?.[uid] && s.marks[uid].p !== s.current;
+
+/**
+ * Whom to send home to pay a boost, or null: what the others want most, but not
+ * the animal to be hired this turn, nor one whose mark would pay a rival.
+ * `digs(copy)` says whether another dig would find a use, for a boost that digs.
+ */
+export function bestHome(s, digs) {
+  const p = E.currentPlayer(s), cards = E.marketCards(s), can = cards.map((_, i) => i).filter((i) => E.canSendHome(s, i).ok);
+  if (!can.length) return null;
+  const off = s.defs[s.turn.homeFor].boost.reduce((a, e) => a + (e.kind === "buyDiscount" ? e.n : 0), 0);
+  let mine = -1;
+  if (off) {
+    cards.forEach((u, i) => { if (E.pearlPrice(s, u) <= (p.pearls || 0) && E.buyCost(s, u) - off <= p.money && (mine < 0 || appeal(E.def(s, u)) > appeal(E.def(s, cards[mine])))) mine = i; });
+    if (mine < 0) return null;
+  }
+  const worth = (i) => appeal(E.def(s, cards[i])) - (rivalMark(s, cards[i]) ? 6 : s.marks?.[cards[i]] ? 3 : 0);
+  const best = can.filter((i) => i !== mine).reduce((a, i) => (a === null || worth(i) > worth(a) ? i : a), null);
+  if (best === null || off) return best;
+  const c = E.cloneState(s);
+  return E.sendHome(c, best).ok && digs(c) ? best : null;
+}
+
+/** Whom to follow: each design tried in a copy, the turn played out, the best kept. */
+export function bestFollow(s) {
+  const me = s.current, seen = new Set();
+  let best = null, most = -Infinity;
+  E.marketCards(s).forEach((u, i) => {
+    if (!E.canFollow(s, i).ok || seen.has(s.cards[u])) return;
+    seen.add(s.cards[u]);
+    const c = E.cloneState(s);
+    E.follow(c, i);
+    greedyActions(c, null, true);
+    const v = value(c, me) - (rivalMark(s, u) ? 1 : 0);
+    if (v > most) { best = i; most = v; }
+  });
+  return best;
+}
+
+/** Where to lay a mark, and which: the best one left on what the others want most. */
+export function bestMark(s) {
+  const cards = E.marketCards(s), p = E.currentPlayer(s), token = ["three", "pearl", "two", "blank"].find((x) => E.tokensOf(p).includes(x));
+  const worth = (i) => appeal(E.def(s, cards[i])) - (rivalMark(s, cards[i]) ? 6 : 0);
+  const slot = cards.map((_, i) => i).filter((i) => E.canMark(s, i, token).ok).reduce((a, i) => (a === null || worth(i) > worth(a) ? i : a), null);
+  return slot === null ? null : [slot, token];
+}
+
+/** What a player's marks lying out are worth to them, in shells: they pay about half the time. */
+const MARK_WORTH = { three: 3, two: 2, pearl: 1.5, blank: 0 };
+const marksOut = (s, pi) => (s.marks ? Object.values(s.marks).reduce((a, m) => a + (m.p === pi ? 0.5 * MARK_WORTH[m.token] : 0), 0) : 0);
+
 function greedyActions(s, intent = null, fast = false) {
   const p = E.currentPlayer(s);
   spendPearls(s);
@@ -280,7 +339,9 @@ function greedyActions(s, intent = null, fast = false) {
     const t = s.turn.pool;
     if (t.gift > 0) { const g = bestGift(s); if (g !== null) { E.takeGift(s, g); continue; } }
     if (t.seat > 0) { const x = bestSeat(s); if (x) { E.openSeat(s, x); continue; } }
+    if (t.follow > 0) { const x = bestFollow(s); if (x !== null) { E.follow(s, x); continue; } }
     if (t.dig > 0) { const ek = pickDig(s, intent); if (ek) { E.dig(s, ek); continue; } }
+    if (t.home > 0) { const x = bestHome(s, (c) => !!pickDig(c, intent)); if (x !== null) { E.sendHome(s, x); continue; } }
     // Build: key tiles first, then the building worth most in rough money terms.
     if (t.build > 0) {
       let best = null, bestScore = -Infinity;
@@ -314,7 +375,7 @@ function greedyActions(s, intent = null, fast = false) {
         if (keep && !liked && p.money - E.buyCost(s, uid) < keep) return;
         const thins = intent?.buyTrash && [...(d.base || []), ...(d.boost || [])].some((e) => String(e.kind).startsWith("trash")) ? intent.buyTrash : 0;
         const learned = intent?.cardWorth ? intent.cardWorth(uid) : 0;   // what a learning bot has found this animal worth
-        const sc = d.cost + 2 * (d.pearls || 0) + (d.role === "special" ? 5 : 0) + d.vp + liked + thins + learned + (d.arrives || d.tells ? hireExtras(s, d, p.money - E.buyCost(s, uid)) : 0);
+        const sc = d.cost + 2 * (d.pearls || 0) + (d.role === "special" ? 5 : 0) + d.vp + liked + thins + learned + (d.arrives || d.tells ? hireExtras(s, d, p.money - E.buyCost(s, uid)) : 0) - (rivalMark(s, uid) ? 1 : 0);
         if (sc > bestScore) { bestScore = sc; best = i; }
       });
       if (best !== null) {
@@ -323,6 +384,7 @@ function greedyActions(s, intent = null, fast = false) {
         continue;
       }
     }
+    if (t.mark > 0) { const x = bestMark(s); if (x) { E.mark(s, ...x); continue; } }
     // Trash: starting Earn cards once the deck has another Earn card.
     // With an intent to thin the deck: any starting card, Earn last; otherwise starting Earn cards once there is another.
     const thin = !!intent?.thin;
@@ -352,7 +414,7 @@ export function value(s, pi, intent = null) {
   const incomeWorth = s.config.incomeMode === "earn" ? 0.25 : 0.5;
   const owned = Object.values(s.dug).filter((o) => o === pi).length;
   return sc + deck + 0.5 * owned + 0.8 * p.money + incomeWorth * p.income * Math.min(left, 10) + 3 * p.handSize + 0.3 * p.keys
-    + 1.2 * (p.pearls || 0);
+    + 1.2 * (p.pearls || 0) + 0.8 * marksOut(s, pi);
 }
 
 // Lane priors (bots/lane-priors.json, "browser"): the mean number of cards of

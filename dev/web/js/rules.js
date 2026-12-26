@@ -54,7 +54,7 @@ export function rulesView(game, extra = {}) {
   const typed = c.buildingTypes && types.length > 1;
   const mats = !!c.materials;
   const tolls = mats && c.hauling === "tolls";
-  const dealt = Object.values(game.defs || {}), twoColours = dealt.some((d) => d.also), pearlPrices = dealt.some((d) => d.pearls), lends = dealt.some((d) => d.lends), arrives = dealt.some((d) => d.arrives), tells = dealt.some((d) => d.tells), kinds = dealt.some((d) => d.kind);
+  const dealt = Object.values(game.defs || {}), twoColours = dealt.some((d) => d.also), pearlPrices = dealt.some((d) => d.pearls), lends = dealt.some((d) => d.lends), arrives = dealt.some((d) => d.arrives), tells = dealt.some((d) => d.tells), home = dealt.some((d) => d.boostCost.kind === "fair"), follows = dealt.some((d) => d.base.some((e) => e.kind === "follow")), marks = dealt.some((d) => d.base.some((e) => e.kind === "mark")), kinds = dealt.some((d) => d.kind);
   const lodge = !!(game.tech && c.techBoard && c.techBoard !== "off");
   const terrain = game.board.terrain;
   const hexes = Object.values(game.board.hexes);
@@ -375,6 +375,8 @@ export function rulesView(game, extra = {}) {
         " So the decks run down even when nobody buys.") : null,
       lends ? h("p", {}, h("b", {}, "Some animals lend a hand. "), "When you discard one to boost another card, the turn gets what it ", h("b", {}, "Lends"), " as well as the boost. It lends nothing if you play it, if the discards do not pay for a boost, or if it goes with the rest of a hand.") : null,
       arrives ? h("p", {}, h("b", {}, "Some do something the day they are hired. "), "What stands after ", h("b", {}, "Arrives"), " happens at once, on the turn you buy the card. Digs that arrive are paid for as usual, and follow the card you played: if that is a starting card, they extend only your own canals for as long as its own digs would. Use them this turn or lose them.") : null,
+      home ? h("p", {}, h("b", {}, "Some send others home. "), "Their boost is paid from the market and not from your hand: once you have played one, send an animal in an open market out of the game, and another takes its place at once. An animal that takes shells off a card you buy does so only before you buy.", follows ? " One follows an animal instead: do that animal's first line as if you had played it, without its boost, and then it goes home." : "", " An animal set aside for somebody cannot be sent home. Sending one home counts as buying from that market when the round ends: its oldest animal then stays.") : null,
+      marks ? h("p", {}, h("b", {}, "Some lay a mark. "), "You have four: 3 money, 2 money, a pearl and a blank. Lay one face down on an animal in the market. When another family hires that animal, sets it aside, sends it home or marks it, turn yours up and take what it says; it is then spent. If you hire it yourself, or it leaves by itself, you take the mark back unused. There is never more than one mark on an animal.") : null,
       tells ? h("p", {}, h("b", {}, "Some tell a tale at the end. "), "What stands after ", h("b", {}, "Tells"), " is added to the VP on your cards, so your Build cards multiply it. The score panel shows what each is worth now.") : null,
       kinds ? h("p", {}, h("b", {}, "Four kinds. "), "Each animal in the market is of a kind, marked beside its picture. The kind scores nothing by itself; a few cards ask for one. ",
         Object.values(KINDS).map((k, i) => [i ? "; " : "", h("b", {}, k.label), `: ${k.habit.toLowerCase()}`]), ".") : null,
