@@ -23,8 +23,9 @@ const ROLE_LETTER = { D: "dig", B: "build", C: "buy", E: "earn", S: "special" };
 
 // code suffix -> effect kind
 // P: a pearl, taken at the end of the turn; PT: spaces on the pearl track, as if
-// that many more cards were kept (docs/core-loop.md). N: cards drawn at once.
-const PLUS = { M: "money", I: "income", H: "extraDraw", S: "handSize", C: "buy", D: "dig", B: "build", K: "keys", E: "earn", P: "pearl", PT: "pearlTrack", N: "drawNow" };
+// that many more cards were kept (docs/core-loop.md). N: cards drawn at once. L: a lodge
+// seat opened (its building goes back to the box).
+const PLUS = { M: "money", I: "income", H: "extraDraw", S: "handSize", C: "buy", D: "dig", B: "build", K: "keys", E: "earn", P: "pearl", PT: "pearlTrack", N: "drawNow", L: "seat" };
 const MINUS = { CC: "buyDiscount", DC: "digDiscount", BC: "buildDiscount" };
 const TRASH = { T: "trashAny", TH: "trashHand", TD: "trashDiscard" };
 
@@ -51,6 +52,9 @@ export function parseEffects(text, errors = []) {
       const kind = (m[1] === "+" ? PLUS : MINUS)[m[3]];
       if (kind) { out.push({ kind, n: Number(m[2]), perDiscard: !!m[4] }); continue; }
     }
+    // "Gift/Swarm4": a Swarm card costing 4 or less comes free from the market.
+    m = t.match(/^Gift\/([A-Z][a-z]+)(\d+)$/);
+    if (m && KINDS[m[1].toLowerCase()]) { out.push({ kind: "gift", n: 1, perDiscard: false, gift: m[1].toLowerCase(), max: Number(m[2]) }); continue; }
     // "+1B/Swarm": for each Swarm card discarded. "+1C/2Flock": for every two Flock cards.
     m = t.match(/^([+-])(\d+)([A-Z]+)\/(\d*)([A-Z][a-z]+)$/);
     if (m && KINDS[m[5].toLowerCase()]) {
@@ -73,8 +77,22 @@ export const ABILITIES = {
   surefoot: "Hills and crags cost it no more than plain ground",
   ownwood: "The wood its builds need is free and needs no source",
   tohand: "The card it buys comes to your hand",
+  fleeting: "Then it leaves the game: it is never in your deck",
   alone: "Works alone: the rest of your hand is discarded, and lends nothing",
 };
+
+/**
+ * What a card tells at the end: "1/Flock:8" is 1 renown for each Flock card you
+ * own, 8 at most. Starter: each starting card you sent home; Find: each discovery taken.
+ */
+export function parseTells(text, errors = []) {
+  const t = (text || "").trim();
+  if (!t) return null;
+  const m = t.match(/^(\d+)\/([A-Z][a-z]+):(\d+)$/), per = m?.[2].toLowerCase();
+  if (m && (KINDS[per] || per === "starter" || per === "find")) return { n: Number(m[1]), per, max: Number(m[3]) };
+  errors.push(`unrecognised tells '${t}'`);
+  return null;
+}
 
 /**
  * Boost cost: "" = no boost, "D2" = discard exactly 2, "D" = scalar (any number),
@@ -130,6 +148,10 @@ export function cardDef(row) {
   const kind = (row.kind || "").trim().toLowerCase();
   if (kind) def.kind = kind;
   if (kind && !KINDS[kind]) errors.push(`unknown kind '${row.kind}'`);
+  // What it does the moment it is hired, and what it tells at the end.
+  if ((row.arrives || "").trim()) { def.arrivesText = row.arrives.trim(); def.arrives = parseEffects(def.arrivesText, errors); }
+  const tells = parseTells(row.tells, errors);
+  if (tells) { def.tells = tells; def.tellsText = row.tells.trim(); }
   if ((row.lends || "").trim()) { def.lendsText = row.lends.trim(); def.lends = parseEffects(def.lendsText, errors); }
   if (!["", "coastal", "inland", "any"].includes(def.digAnywhere)) {
     errors.push(`dig_anywhere '${row.dig_anywhere}' must be coastal, inland, any or blank`);

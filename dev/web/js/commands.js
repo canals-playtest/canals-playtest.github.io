@@ -10,6 +10,8 @@
 //   { type: "dig", edge }                          dig the border `edge` ("q,r|q,r")
 //   { type: "build", hex, kind }                   build a building of type `kind`
 //   { type: "buy", slot }                          buy the market card in `slot`
+//   { type: "gift", slot }                         take a market card that comes free with one just hired
+//   { type: "seat", slot }                         open a lodge seat a card just hired gives you
 //   { type: "trash", uid, from: "hand"|"discard" }
 //   { type: "pearl", kind: "money"|"redraw"|"action", uid }
 //   { type: "end" }                                end the turn
@@ -34,6 +36,8 @@ export function validCommand(cmd) {
     case "dig": return str(cmd.edge);
     case "build": return str(cmd.hex) && (cmd.kind === undefined || str(cmd.kind)) && (cmd.slot === undefined || str(cmd.slot));
     case "buy": return int(cmd.slot) && (cmd.top === undefined || typeof cmd.top === "boolean");
+    case "gift": return int(cmd.slot);
+    case "seat": return str(cmd.slot);
     case "forage": return cmd.uid === "hand" || card(cmd.uid);
     case "trash": return card(cmd.uid) && (cmd.from === "hand" || cmd.from === "discard");
     case "pearl": return ["money", "redraw", "action", "reserve", "secondwind"].includes(cmd.kind)
@@ -65,6 +69,8 @@ export function applyCommand(state, cmd) {
     case "startTech": res = E.chooseStartTech(state, cmd.slot); ended = res.ok; break;
     case "build": res = E.build(state, cmd.hex, cmd.kind, cmd.slot); break;
     case "buy": res = E.buy(state, cmd.slot, !!cmd.top); reveals = true; break;
+    case "gift": res = E.takeGift(state, cmd.slot); reveals = true; break;
+    case "seat": res = E.openSeat(state, cmd.slot); break;
     case "trash": res = E.trash(state, cmd.uid, cmd.from); break;
     case "pearl": res = E.spendPearl(state, cmd.kind, cmd.uid); reveals = cmd.kind === "redraw" || cmd.kind === "reserve"; break;
     case "end": case "pass": case "forage": {

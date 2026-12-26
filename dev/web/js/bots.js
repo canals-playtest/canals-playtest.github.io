@@ -14,7 +14,7 @@
 // Roles are lower case here ("dig"), as in the engine.
 
 import * as E from "./engine.js";
-import { makeRng, tokenValue } from "./agents.js";
+import { makeRng, tokenValue, hireExtras, bestGift, bestSeat } from "./agents.js";
 import { hasColour } from "./notation.js";
 
 // Weights for banked resources when a rollout stops short of the end, in VP.
@@ -483,13 +483,14 @@ export class SearchBot {
       const d = E.def(st, uid), cost = E.buyCost(st, uid);
       if (cost > p.money || E.pearlPrice(st, uid) > (p.pearls || 0)) return;
       let v = this.cardValue(st, uid, weight) + d.vp * 0.8 - cost * (0.5 + this.s.hoard) - PEARL_VP * E.pearlPrice(st, uid);
+      if (d.arrives || d.tells) v += 0.6 * hireExtras(st, d, p.money - cost) - (d.abilities?.includes("fleeting") ? this.cardValue(st, uid, weight) : 0);
       v += this.rng() * 0.4;
       if (v > bestV) { best = slot; bestV = v; }
     });
     if (best === null) return null;
     // On top: a dear action card (tier 2, a Special) is worth having next turn.
     const uid = E.marketCards(st)[best], d = E.def(st, uid), tc = E.topCost(st);
-    const top = tc !== null && p.money >= E.buyCost(st, uid) + tc + 1 && d.role !== "earn"
+    const top = tc !== null && p.money >= E.buyCost(st, uid) + tc + 1 && d.role !== "earn" && !d.abilities?.includes("fleeting")
       && (d.cost >= 5 || d.role === "special") && E.roundsLeft(st) > 2;
     return [best, top];
   }
@@ -561,7 +562,12 @@ export class SearchBot {
     for (let guard = 0; guard < 30 && pool.dig > 0; guard++) { const ek = this.pickDig(st); if (!ek || !E.dig(st, ek).ok) break; }
     for (let guard = 0; guard < 30 && pool.build > 0; guard++) { const x = this.pickBuild(st); if (!x || !E.build(st, ...x).ok) break; }
     for (let guard = 0; guard < 30 && pool.dig > 0; guard++) { const ek = this.pickDig(st); if (!ek || !E.dig(st, ek).ok) break; }   // a Burrow's free dig
+    const undug = pool.dig || 0;
     for (let guard = 0; guard < 30 && pool.buy > 0; guard++) { const x = this.pickBuy(st); if (x === null || !E.buy(st, ...x).ok) break; }
+    // What came with an animal just hired: a companion, a seat, a day's digging.
+    for (let guard = 0; guard < 5 && pool.gift > 0; guard++) { const g = bestGift(st); if (g === null || !E.takeGift(st, g).ok) break; }
+    for (let guard = 0; guard < 5 && pool.seat > 0; guard++) { const x = bestSeat(st); if (!x || !E.openSeat(st, x).ok) break; }
+    if (pool.dig > undug) for (let guard = 0; guard < 30 && pool.dig > 0; guard++) { const ek = this.pickDig(st); if (!ek || !E.dig(st, ek).ok) break; }
     for (let guard = 0; guard < 10; guard++) { const x = this.pickTrash(st); if (!x || !E.trash(st, ...x).ok) break; }
     const p = E.currentPlayer(st);
     if (first && p.hand.length && (p.pearls || 0) >= 4 && E.hasTech(st, st.current, "secondwind") && E.spendPearl(st, "secondwind").ok) {

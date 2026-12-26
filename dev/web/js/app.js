@@ -11,7 +11,7 @@ import { showRules } from "./rules.js";
 import { applyCommand } from "./commands.js";
 import { applyCardSets, CARD_SETS } from "./cardsets.js";
 import { commitmentOf } from "./dials.js";
-import { abilityWords, coloursWords, lendsWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
+import { abilityWords, arrivesWords, coloursWords, lendsWords, tellsWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
 import { hostTable, joinTable, makeCode, cleanCode, shareLink } from "./net.js";
 import { submitReport, flushReports, sharing, setSharing, reportingAvailable, siteVersion, siteInfo, reportStatus } from "./reports.js";
 
@@ -317,6 +317,8 @@ function cardView(d, opts = {}) {
       d.boostCostText ? h("div", { class: "card-boost" }, showCodes
         ? [chips(d.boostCostText), ": ", d.boostText ? chips(d.boostText) : boostWords(d)]
         : [h("span", { class: "boost-cost" }, boostCost), " → ", boostWords(d)]) : null,
+      d.arrives ? h("div", { class: "card-lends", title: "This happens at once, on the turn you hire it." }, h("b", {}, "Arrives: "), showCodes ? chips(d.arrivesText) : arrivesWords(d)) : null,
+      d.tells ? h("div", { class: "card-lends", title: "At the end of the game, on top of any VP printed on it. The Deck current multiplies it." }, h("b", {}, "Tells: "), showCodes ? d.tellsText : tellsWords(d)) : null,
       d.lends ? h("div", { class: "card-lends", title: "When this card is discarded to boost another, that turn gets this too." }, h("b", {}, "Lends: "), showCodes ? chips(d.lendsText) : lendsWords(d)) : null,
       d.flavour && !opts.compact ? h("div", { class: "card-flavour" }, d.flavour) : null),
     h("div", { class: "card-foot" }, h("span", {}, showCodes ? d.id : deckWord(d.deck)), d.vp ? h("span", { class: "vp", title: `${d.vp} VP: the Deck current counts it` }, icon("i-vp"), d.vp) : null),
@@ -948,6 +950,7 @@ function poolLine(pool) {
     ["dig", "dig", "i-dig"], ["build", "build", "i-build"], ["buy", "buy", "i-buy"],
     ["digDiscount", "−dig cost", "i-dig"], ["buildDiscount", "−build cost", "i-build"], ["buyDiscount", "−card cost", "i-buy"],
     ["trashAny", "trash (hand/discard)", "i-trash"], ["trashHand", "trash (hand)", "i-trash"], ["trashDiscard", "trash (discard)", "i-trash"], ["extraDraw", "extra draw", "i-hand"],
+    ["gift", "a free animal", "i-buy"], ["seat", "lodge seat to open", "i-build"],
   ].filter(([k]) => pool[k] > 0);
   return items.length ? items.map(([k, l, ic]) => h("span", { class: "pill action-pill" }, icon(ic), ` ${l} ×${pool[k]}`)) : h("span", { class: "muted" }, "nothing left to do — end your turn");
 }
@@ -1141,6 +1144,12 @@ function renderGame(newTurn = false) {
       played ? h("p", {}, "Played ", h("b", {}, displayName(played)), t.together ? ` with ${t.together.map((u) => displayName(E.def(state, u))).join(" and ")}` : "", t.discards.length ? ` (discarded ${t.discards.length})` : "", ". Available: ") : null,
       h("div", { class: "row wrap" }, poolLine(t.pool)),
       pearlMenu(p),
+      t.pool.gift > 0 && t.gift ? h("p", { class: "hint" }, giftHere() ? `A ${KINDS[t.gift.of].label} card costing ${t.gift.max} or less comes for nothing: click one marked "comes free" in the market.` : `No ${KINDS[t.gift.of].label} card costing ${t.gift.max} or less is in the market now, so nobody comes with it.`) : null,
+      E.seatChoices(state).length ? [h("p", {}, h("b", {}, "Open a seat of your lodge. "), "Its craft and income are yours, and its building goes back to the box."),
+        h("div", { class: "row wrap" }, E.seatChoices(state).map((id) => {
+          const w = slotWords(state.current, E.techSlot(state, id));
+          return h("button", { class: "craft-choice", title: `Gives up a ${w.name} from your lodge`, onclick: () => act({ type: "seat", slot: id }) }, h("b", {}, w.craft || w.name), h("span", {}, w.text, w.income ? ` +${w.income} income.` : ""));
+        }))] : null,
       t.pool.build > 0 && state.buildingTypes.length > 1 ? buildingPicker(p) : null,
       t.digAnywhere && t.pool.dig > 0 ? h("p", { class: "hint" }, `This land animal may also dig anywhere${t.digAnywhere === "any" ? "" : t.digAnywhere === "coastal" ? " on the coast" : " inland"}, away from the water; such a canal is cut off until someone links it.`) : null,
       h("div", { class: "row" },
@@ -1169,6 +1178,7 @@ function renderGame(newTurn = false) {
   const row = (cards, offset) => h("div", { class: "hand" }, cards.map((uid, i) => {
     const d = E.def(state, uid), slot = offset + i;
     const top = buyTop && topExtra !== null;
+    if (acting && E.canTakeGift(state, slot).ok) return cardView(d, { key: `c${uid}`, cls: "clickable buyable", badge: "comes free", onclick: () => act({ type: "gift", slot }) });
     const ok = canBuy && E.canBuy(state, slot, top).ok;
     const cost = canBuy ? E.buyCost(state, uid) + (top ? topExtra : 0) : d.cost;
     return cardView(d, { key: `c${uid}`, cls: ok ? "clickable buyable" : canBuy ? "dim" : "",
@@ -1225,7 +1235,7 @@ function renderGame(newTurn = false) {
     h("div", { class: "tab-row", role: "tablist" }, [["players", "Players"], ["market", "Market"], ["log", "Log"], ["key", "Map key"]].map(([k, l]) =>
       h("button", { role: "tab", class: "tab" + (tab === k ? " on" : ""), "aria-selected": tab === k ? "true" : "false",
         onclick: () => { store.set("canals.tab", k); renderGame(); } }, l,
-        k === "market" && canBuy ? h("span", { class: "dot-new", title: "you can buy" }) : null))),
+        k === "market" && (canBuy || (acting && giftHere())) ? h("span", { class: "dot-new", title: "you can buy" }) : null))),
     h("div", { class: "tab-body" }, tab === "players" ? others : tab === "log" ? logView : tab === "market" ? markets : boardLegend(state)));
 
   const mine = me ? myPanel(me, vi) : null;
@@ -1512,6 +1522,7 @@ function myPanel(me, vi) {
       h("span", { class: "muted" }, ` ×${l.m} · ${l.s} ${CURRENTS[l.mult].what}`),
       h("b", {}, ` ${l.total}`),
       sc.placed?.some((x) => x.as === l.mult) ? h("small", { class: "muted", title: "Cards of two colours, counted where they score you most now" }, ` · with ${sc.placed.filter((x) => x.as === l.mult).map((x) => displayName(E.def(state, x.uid))).join(", ")}`) : null,
+      l.mult === "build" && sc.told ? h("small", { class: "muted", title: "Cards that tell a tale at the end, and what each is worth now" }, ` · ${sc.told.map((x) => `${displayName(E.def(state, x.uid))} tells ${x.n}`).join(", ")}`) : null,
       next ? h("small", { class: "muted" }, ` (×${next.m} at ${next.at} card${next.at === 1 ? "" : "s"})`) : null);
   }));
   const extra = h("details", { class: "my-score", open: store.get("canals.myScore") !== false || null, ontoggle: (e) => store.set("canals.myScore", e.target.open) },
@@ -1707,6 +1718,8 @@ function promptBar(acting, p, at = state.current) {
     const pool = t.pool, todo = [];
     if (pool.dig > 0) todo.push(`click a dashed border to dig (${pool.dig} left${pool.freeDig ? `, ${pool.freeDig} of them free from your Burrow` : ""})`);
     if (pool.build > 0) todo.push(`click a highlighted hex to build (${pool.build} left)`);
+    if (pool.gift > 0 && giftHere()) todo.push("click the animal that comes free");
+    if (E.seatChoices(state).length) todo.push("choose a lodge seat to open");
     if (pool.buy > 0) todo.push(`click a market card to buy (${pool.buy} left)`);
     if ((pool.trashAny || 0) + (pool.trashHand || 0) + (pool.trashDiscard || 0) > 0) todo.push("click a card to remove it from your deck");
     text = todo.length ? cap(todo.join("; ")) + ". Then End turn." : "Nothing left to do: End turn.";
@@ -1744,9 +1757,14 @@ function settingsMenu() {
       h("button", { class: "ghost small-btn", onclick: () => markConfusing() }, "This confused me…")));
 }
 
+/** Is there an animal in the market that may come for nothing? */
+const giftHere = () => E.marketCards(state).some((_, i) => E.canTakeGift(state, i).ok);
+
 /** End turn, asking once when actions would go unused. */
 function endTurnButton(pool) {
   const left = ["dig", "build", "buy"].filter((k) => pool[k] > 0).map((k) => `${pool[k]} ${k}`);
+  if (pool.gift > 0 && giftHere()) left.push("a free animal");
+  if (E.seatChoices(state).length) left.push("a lodge seat");
   if (!left.length) return h("button", { class: "primary", onclick: () => act({ type: "end" }) }, "End turn");
   const b = confirmButton("End turn", `Leave ${left.join(", ")} unused? Click again`, () => act({ type: "end" }));
   b.classList.remove("ghost"); b.classList.add("primary");

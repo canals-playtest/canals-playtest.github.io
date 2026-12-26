@@ -6,6 +6,7 @@
 //   six-animals: docs/species-and-cards.md 11
 //   two-colours: that set, with docs/species-and-cards.md 9.2 and 9.5 over it (12)
 //   four-kinds: that set, with the kinds of 3.2 and the animals that lend over it (13)
+//   arrives: that set, with the animals that arrive and tell over it (14)
 
 /** The card rows with a set laid over them: replaced cards out, new cards in. */
 export function applyCardSet(rows, set) {
@@ -28,4 +29,6 @@ export const CARD_SETS = {
   "two-colours": { name: "The six, and two-coloured animals and pearl prices (test)", files: ["cards/alternatives/six-animals.csv", "cards/alternatives/two-colours.csv"] },
   "four-kinds": { name: "All of those, four kinds, and animals that lend a hand (test)",
     files: ["cards/alternatives/six-animals.csv", "cards/alternatives/two-colours.csv", "cards/alternatives/kinds.csv", "cards/alternatives/lends.csv"] },
+  arrives: { name: "All of those, and animals that arrive with a gift or tell a tale (test)",
+    files: ["cards/alternatives/six-animals.csv", "cards/alternatives/two-colours.csv", "cards/alternatives/kinds.csv", "cards/alternatives/lends.csv", "cards/alternatives/arrives.csv"] },
 };

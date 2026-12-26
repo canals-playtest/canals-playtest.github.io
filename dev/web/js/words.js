@@ -62,6 +62,8 @@ function phrase(e, lead) {
     case "pearlTrack": return `${plural(n, "step")} on your pearl track` + each;
     case "handSize": return `hand size ${n > 0 ? "+" : ""}${n}, for good` + each;
     case "extraDraw": return `draw ${plural(n, "more card")} at the end of the turn` + each;
+    case "gift": return `a ${KINDS[e.gift].label} card costing ${e.max} or less comes too, for nothing`;
+    case "seat": return `open ${plural(n, "seat")} of your lodge you could reach; ${n === 1 ? "its building goes" : "their buildings go"} back to the box`;
     case "drawNow": return `draw ${plural(n, "card")} at once` + each;
     case "digDiscount": return `${n} less to dig` + each;
     case "buildDiscount": return `${n} less to build` + each;
@@ -99,6 +101,16 @@ export function coloursWords(d) {
 
 /** What a card lends when it is discarded to boost another: "1 more dig". */
 export const lendsWords = (d) => (d.lends || []).map((e) => (e.kind === "pearlTrack" && e.n === 1 ? "still counts as a card kept" : phrase(e, false))).join(", ");
+
+/** What a card does the moment it is hired: "Dig 3 canals, 1 less to dig". */
+export const arrivesWords = (d) => (d.arrives || []).map((e, i) => phrase(e, i === 0 && ["dig", "build", "buy"].includes(e.kind))).join(", ").replace(/^./, (c) => c.toLowerCase());
+
+/** What it tells at the end: "1 VP for each Flock card you own, up to 8". */
+export function tellsWords(d) {
+  if (!d.tells) return "";
+  const { n, per, max } = d.tells;
+  return `${n} VP for each ${per === "starter" ? "starting card you removed from your deck" : per === "find" ? "discovery you took" : `${KINDS[per].label} card you own`}, up to ${max}`;
+}
 
 /** What a card may do that no code says, as sentences. */
 export const abilityWords = (d) => (d.abilities || []).map((a) => ABILITIES[a]).filter(Boolean);
@@ -139,6 +151,7 @@ const ANIMAL = {
   Bumblebee: "🐝", "Black Rat": "🐀", Nuthatch: "🐦", Stoat: "🦡",
   Reindeer: "🦌", "Paper Wasp": "🐝", Bear: "🐻", Sandpiper: "🐦", Lemming: "🐁", Starling: "🐦", Weasel: "🦡", Crane: "🦩",
   "Ant Queen": "🐜", Aurochs: "🐂",
+  "Wood Mouse": "🐁", "Queen Bee": "🐝", "Pine Marten": "🦡", "Wild Goose": "🦢", Peacock: "🦚",
 };
 export const animalGlyph = (name) => ANIMAL[name] || null;
 
@@ -206,6 +219,7 @@ export function themeLog(state, msg) {
   s = s.replace(/\b(on|at) (-?\d+,-?\d+)\b/g, (_, w, k) => `${state.board.hexes[k] ? "in" : w} ${state.board.hexes[k] ? placeName(state, k) : k}`);
   s = s.replace(/\bthe harbour (-?\d+,-?\d+)\b/g, (_, k) => harbourName(state, k));
   s = s.replace(/\b(-?\d+,-?\d+)\b/g, (m) => (state.board.hexes[m] ? placeName(state, m) : m));
+  s = s.replace(/ arrives: (.+)\.$/, (_, code) => ` arrives: ${arrivesWords({ arrives: parseEffects(code) })}.`);
   s = s.replace(/, from slot [A-Z]\d \([^)]*\)/g, "");
   s = s.replace(/key tiles?/g, (m) => (m.endsWith("s") ? "spring villages" : "spring village"))
     .replace(/\+(\d+) keys?\b/g, (_, n) => `+${n} friendship${n === "1" ? "" : "s"}`)

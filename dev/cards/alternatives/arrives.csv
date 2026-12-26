@@ -1,0 +1,19 @@
+id,deck,name,role,kind,base,boost_cost,boost,arrives,tells,cost,vp,copies,dig_anywhere,ability,replaces,flavour,notes
+c2-dig-3,coastal-2,Mayfly,Dig,Swarm,,,,Dig 3. -1DC,,5,,2,,fleeting,,"One day, and a whole river.",Does its work on the day it is hired and is never in a deck (docs/species-and-cards.md 11.3).
+c2-spc-3,coastal-2,Wood Mouse,Special,Warren,Buy 1,D2,-2CC,,1/Find:5,5,2,1,,,,Remembers where everything is buried.,Takes the place of a Dipper.
+i2-bld-3,inland-2,Ant Queen,Build,Swarm,Build 1,D,+1B/Swarm,Gift/Swarm4,,7,3,1,,,,And all her daughters.,Complete now: a Swarm card of cost 4 or less comes with her. 7 shells again.
+i2-ern-3,inland-2,Queen Bee,Earn,Swarm,Earn 1,,,+2I,,5,2,1,,,i2-ern-2,"Where she goes, the summer goes.",Takes the Hedgehog's place.
+i2-spc-5,inland-2,Pine Marten,Special,Warren,Build 1,,,+1L,,8,4,1,,,,In at the lodge window.,Opens a lodge seat you could reach; its building goes back to the box.
+i2-spc-6,inland-2,Wild Goose,Special,Flock,Dig 2,,,,1/Flock:8,8,2,1,any,,,At the head of the wedge.,Counts herself.
+i2-spc-7,inland-2,Peacock,Special,Flock,Buy 1. -1CC,,,,2/Starter:8,6,3,1,,,,Has forgotten where it came from.,Pays for sending your own starting cards home.
+c2-spc-2,,,,,,,,,,,,1,,,,,Fewer copies to make room; the Guides stay as many
+c2-dig-5,,,,,,,,,,,,1,,,,,
+c2-bld-2,,,,,,,,,,,,1,,,,,
+c2-buy-2,,,,,,,,,,,,1,,,,,
+i2-dig-2,,,,,,,,,,,,2,,,,,
+i2-bld-2,,,,,,,,,,,,2,,,,,
+i2-spc-1,,,,,,,,,,,,2,,,,,
+i2-spc-2,,,,,,,,,,,,1,,,,,
+i2-spc-3,,,,,,,,,,,,1,,,,,
+i2-spc-4,,,,,,,,,,,,1,,,,,
+i2-bld-4,,,,,,,,,,,3,,,,,,The Aurochs: a renown more

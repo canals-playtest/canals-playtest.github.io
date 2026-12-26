@@ -45,3 +45,5 @@ XS,discard a Special card,Discard a Special (purple) card from your hand,discard
 +2N,draw 2 now,Draw 2 cards at once (not at the end of the turn),hand
 +1B/Swarm,1 build a Swarm card,Get one extra build for each Swarm card discarded,build
 +1C/2Flock,1 buy a pair of Flock,Buy one extra card for every two Flock cards discarded,buy
++1L,open 1 lodge seat,Open a lodge seat you could reach: its craft and income are yours and its building goes back to the box,build
+Gift/Swarm4,a Swarm card free,A Swarm card costing 4 or less comes free from either market,buy

@@ -1789,6 +1789,7 @@ export function canBuy(state, slot, top = false) {
   if (!uid) return fail("empty slot");
   if (t.phase !== "resolve" || (t.pool.buy || 0) < 1) return fail("no buy available");
   if (top && topCost(state) === null) return fail("bought cards go to the discard pile");
+  if (top && def(state, uid).abilities?.includes("fleeting")) return fail("it leaves the game once it has arrived");
   if ((p.pearls || 0) < pearlPrice(state, uid)) return fail(`needs ${pearlPrice(state, uid)} pearl${pearlPrice(state, uid) === 1 ? "" : "s"}`);
   if (p.money < buyCost(state, uid) + (top ? topCost(state) : 0)) return fail("not enough money");
   return OK;
@@ -1799,7 +1800,7 @@ export function buy(state, slot, top = false) {
   const ok = canBuy(state, slot, top);
   if (!ok.ok) return ok;
   const t = state.turn, p = currentPlayer(state);
-  const m = state.market, uid = marketCards(state)[slot];
+  const uid = marketCards(state)[slot];
   const d = def(state, uid);
   const extra = top ? topCost(state) : 0;
   const cost = buyCost(state, uid) + extra;
@@ -1808,14 +1809,87 @@ export function buy(state, slot, top = false) {
   const pearls = d.pearls || 0;
   if (pearls) { p.pearls -= pearls; p.stats.pearlsSpent = (p.stats.pearlsSpent || 0) + pearls; }
   const toHand = !!t.abilities?.includes("tohand");   // card ability: it comes to your hand
-  if (top) { p.draw.push(uid); p.stats.onTop = (p.stats.onTop || 0) + 1; } else (toHand ? p.hand : p.discard).push(uid);
+  const fleeting = !!d.abilities?.includes("fleeting");
+  if (fleeting) state.trash.push(uid);
+  else if (top) { p.draw.push(uid); p.stats.onTop = (p.stats.onTop || 0) + 1; } else (toHand ? p.hand : p.discard).push(uid);
+  leaveMarket(state, slot);
+  t.actions.push({ type: "buy", card: d.id, cost, ...(top ? { top: true } : {}) });
+  log(state, `${p.name} buys ${displayName(d)} for ${cost}${pearls ? ` and ${pearls} pearl${pearls === 1 ? "" : "s"}` : ""}${top ? `, onto their draw pile (+${extra})` : toHand && !fleeting ? ", to their hand" : ""}.`);
+  arrive(state, d);
+  return OK;
+}
+
+/** Take a card out of the market slot it is in, and refill. */
+function leaveMarket(state, slot) {
+  const m = state.market, p = currentPlayer(state);
   if (slot < m.display.length) { m.display.splice(slot, 1); m.bought.coastal = true; }
   else if (slot < m.display.length + m.inlandDisplay.length) { m.inlandDisplay.splice(slot - m.display.length, 1); m.bought.inland = true; }
   else p.reserved.splice(slot - m.display.length - m.inlandDisplay.length, 1);
   restock(state);
   checkTides(state);
-  t.actions.push({ type: "buy", card: d.id, cost, ...(top ? { top: true } : {}) });
-  log(state, `${p.name} buys ${displayName(d)} for ${cost}${pearls ? ` and ${pearls} pearl${pearls === 1 ? "" : "s"}` : ""}${top ? `, onto their draw pile (+${extra})` : toHand ? ", to their hand" : ""}.`);
+}
+
+/** What a card does the moment it is hired (its `arrives` line), into this turn. */
+function arrive(state, d) {
+  if (!d.arrives) return;
+  const p = currentPlayer(state), t = state.turn, fx = {};
+  for (const x of d.arrives) {
+    if (x.gift) t.gift = { of: x.gift, max: x.max };
+    fx[x.kind] = (fx[x.kind] || 0) + x.n;
+  }
+  log(state, `${displayName(d)} arrives: ${d.arrivesText}.`);
+  applyEffects(state, p, fx);
+}
+
+/** May this market card come free with the one just hired (an Ant Queen's companion)? */
+export function canTakeGift(state, slot) {
+  const t = state.turn, uid = marketCards(state)[slot];
+  if (t?.phase !== "resolve" || !((t.pool.gift || 0) > 0) || !t.gift) return fail("nothing comes free");
+  if (!uid) return fail("empty slot");
+  const d = def(state, uid);
+  return d.kind === t.gift.of && d.cost <= t.gift.max && !d.pearls ? OK : fail(`a ${t.gift.of} card costing ${t.gift.max} or less`);
+}
+
+/** Take it: to your discard pile, for nothing. It has arrived too, if it does anything then. */
+export function takeGift(state, slot) {
+  const ok = canTakeGift(state, slot);
+  if (!ok.ok) return ok;
+  const t = state.turn, p = currentPlayer(state), uid = marketCards(state)[slot], d = def(state, uid);
+  t.pool.gift--;
+  p.stats.buys++;
+  (d.abilities?.includes("fleeting") ? state.trash : p.discard).push(uid);
+  leaveMarket(state, slot);
+  t.actions.push({ type: "buy", card: d.id, cost: 0, gift: true });
+  log(state, `${displayName(d)} comes too, for nothing.`);
+  arrive(state, d);
+  return OK;
+}
+
+/** Lodge seats a card may open for you: within reach, without a leap. */
+export function seatChoices(state) {
+  if (!state.tech || state.turn?.phase !== "resolve" || !((state.turn.pool.seat || 0) > 0)) return [];
+  const pi = state.current, taken = state.players[pi].taken || [];
+  return state.tech.slots.filter((x) => !taken.includes(x.id) && ringOpen(state, x) && slotReachable(state, pi, x.id)).map((x) => x.id);
+}
+
+/** Open one: its craft and income are yours, and its building goes back to the box. */
+export function openSeat(state, slotId) {
+  if (!seatChoices(state).includes(slotId)) return fail("not a seat you can open");
+  const t = state.turn, p = currentPlayer(state), x = techSlot(state, slotId), extras = [];
+  t.pool.seat--;
+  p.taken.push(slotId);
+  const inc = x.income + (x.tech === "granary" && techLevel(state) >= 1 ? 1 : 0);
+  p.income += inc;
+  if (inc) extras.push(`+${inc} income`);
+  if (x.tech === "survey" && techLevel(state) >= 2) {
+    p.handSize = Math.min(state.config.handSizeCap || Infinity, p.handSize + 1);
+    extras.push(`hand size ${p.handSize}`);
+  }
+  const got = claimCapstones(state, state.current);
+  if (got.length) extras.push(got.map((k) => `the ${CAPSTONES[k]?.name || k} capstone`).join(", "));
+  t.actions.push({ type: "seat", slot: slotId });
+  log(state, `${p.name} opens the seat of ${x.name}${extras.length ? ` (${extras.join(", ")})` : ""}.`);
+  checkPrizes(state);
   return OK;
 }
 
@@ -2203,18 +2277,34 @@ function capReach(state, pi, caps) {
   return n;
 }
 
+/** Renown a card's Tells line is worth to its owner now (docs/species-and-cards.md 14). */
+export function tellsWorth(state, pi, d) {
+  if (!d.tells) return 0;
+  const p = state.players[pi], { n, per, max } = d.tells;
+  let k = 0;
+  if (per === "find") k = Object.values(state.claimed).filter((i) => i === pi).length;
+  else if (per === "starter") {
+    // Everyone begins with the same starting cards; those no longer owned were sent home.
+    const all = Object.values(state.cards).filter((id) => state.defs[id]?.deck === "starting").length / state.players.length;
+    k = Math.max(0, all - ownedCards(p).filter((u) => def(state, u).deck === "starting").length);
+  } else k = ownedCards(p).filter((u) => def(state, u).kind === per).length;
+  return Math.min(max, n * k);
+}
+
 export function score(state, pi) {
   const p = state.players[pi];
   const cfg = state.config;
   const counts = Object.fromEntries(Object.keys(ROLES).map((r) => [r, 0]));
   let deckScore = 0;
   const weight = cardWeights(state);
+  const told = [];     // cards with a tale to tell, and what it is worth
   const either = [];   // cards of two colours: each goes under the one that serves best
   for (const uid of ownedCards(p)) {
     const d = def(state, uid), colours = d.also ? [d.role, ...d.also].filter((r) => r !== "earn") : null;
     if (colours?.length > 1) either.push({ uid, colours, w: weight(d) });
     else counts[colours?.[0] || d.role] += weight(d);   // yellow has no current: an Earn card's other colour is always the better
     deckScore += d.vp;
+    if (d.tells) { const n = tellsWorth(state, pi, d); deckScore += n; told.push({ uid, n }); }
   }
   const caps = state.capstones ? capstonesOf(state, pi) : [];
   if (caps.includes("Barges")) counts.buy += 2;
@@ -2246,7 +2336,7 @@ export function score(state, pi) {
     }
     counts[best.mult] += 2; best.m = multiplier(cfg, counts[best.mult]); best.total = best.m * best.s; best.treasurer = true;
   }
-  return { counts, lanes, total: lanes.reduce((a, l) => a + l.total, 0), money: p.money, ...(placed ? { placed } : {}) };
+  return { counts, lanes, total: lanes.reduce((a, l) => a + l.total, 0), money: p.money, ...(placed ? { placed } : {}), ...(told.length ? { told } : {}) };
 }
 
 /**

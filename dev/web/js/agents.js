@@ -106,6 +106,8 @@ export function randomTurn(s, rnd) {
     const opts = [];
     for (const ek of Object.keys(s.board.edges)) if (E.canDig(s, ek).ok) opts.push(() => E.dig(s, ek));
     for (const hk of Object.keys(s.board.hexes)) for (const bt of s.buildingTypes) if (E.canBuild(s, hk, bt.id).ok) opts.push(() => E.build(s, hk, bt.id));
+    E.marketCards(s).forEach((_, i) => E.canTakeGift(s, i).ok && opts.push(() => E.takeGift(s, i)));
+    for (const x of E.seatChoices(s)) opts.push(() => E.openSeat(s, x));
     E.marketCards(s).forEach((_, i) => E.canBuy(s, i).ok && opts.push(() => E.buy(s, i, rnd() < 0.3 && E.canBuy(s, i, true).ok)));
     for (const u of p.discard) if (E.canTrash(s, u, "discard").ok && rnd() < 0.3) opts.push(() => E.trash(s, u, "discard"));
     if (!opts.length) break;
@@ -231,6 +233,36 @@ function spendPearls(s) {
   if (p.pearls >= (cfg.pearlEarning === "track" ? Math.min(3, cfg.pearlCap) : cfg.pearlCap)) E.spendPearl(s, "money");
 }
 
+/**
+ * What hiring a card brings at once and what it would tell, in the shells the
+ * greedy bot ranks cards by. Digs count only as far as the purse left would pay.
+ */
+export function hireExtras(s, d, purse) {
+  let v = 0;
+  const off = (d.arrives || []).reduce((a, e) => a + (e.kind === "digDiscount" ? e.n : 0), 0);
+  for (const e of d.arrives || []) {
+    if (e.kind === "dig") v += 2 * Math.min(e.n, Math.floor(Math.max(0, purse) / Math.max(1, 2 - off)));
+    else if (e.kind === "income") v += 0.25 * e.n * Math.min(10, E.roundsLeft(s));
+    else if (e.kind === "gift") v += E.marketCards(s).some((u) => { const x = E.def(s, u); return x.kind === e.gift && x.cost <= e.max && !x.pearls; }) ? 3 : 0;
+    else if (e.kind === "seat") v += 3;
+  }
+  return v + E.tellsWorth(s, s.current, d);
+}
+
+/** The lodge seat worth opening most: its income, then an outer seat, which nothing else opens cheaply. */
+export function bestSeat(s) {
+  const left = Math.min(10, E.roundsLeft(s));
+  const worth = (id) => { const x = E.techSlot(s, id); return 0.25 * left * x.income + (x.ring === "inner" ? 0 : 0.5) + (x.tech === "survey" ? 3 : 0); };
+  return E.seatChoices(s).reduce((a, id) => (a === null || worth(id) > worth(a) ? id : a), null);
+}
+
+/** The free card worth most: the dearest. */
+export function bestGift(s) {
+  let best = null, cost = -1;
+  E.marketCards(s).forEach((u, i) => { if (E.canTakeGift(s, i).ok && E.def(s, u).cost > cost) { best = i; cost = E.def(s, u).cost; } });
+  return best;
+}
+
 function greedyActions(s, intent = null, fast = false) {
   const p = E.currentPlayer(s);
   spendPearls(s);
@@ -242,6 +274,8 @@ function greedyActions(s, intent = null, fast = false) {
   const keep = intent?.reserve || 0;
   for (let guard = 0; guard < 12; guard++) {
     const t = s.turn.pool;
+    if (t.gift > 0) { const g = bestGift(s); if (g !== null) { E.takeGift(s, g); continue; } }
+    if (t.seat > 0) { const x = bestSeat(s); if (x) { E.openSeat(s, x); continue; } }
     if (t.dig > 0) { const ek = pickDig(s, intent); if (ek) { E.dig(s, ek); continue; } }
     // Build: key tiles first, then the building worth most in rough money terms.
     if (t.build > 0) {
@@ -276,7 +310,7 @@ function greedyActions(s, intent = null, fast = false) {
         if (keep && !liked && p.money - E.buyCost(s, uid) < keep) return;
         const thins = intent?.buyTrash && [...(d.base || []), ...(d.boost || [])].some((e) => String(e.kind).startsWith("trash")) ? intent.buyTrash : 0;
         const learned = intent?.cardWorth ? intent.cardWorth(uid) : 0;   // what a learning bot has found this animal worth
-        const sc = d.cost + 2 * (d.pearls || 0) + (d.role === "special" ? 5 : 0) + d.vp + liked + thins + learned;
+        const sc = d.cost + 2 * (d.pearls || 0) + (d.role === "special" ? 5 : 0) + d.vp + liked + thins + learned + (d.arrives || d.tells ? hireExtras(s, d, p.money - E.buyCost(s, uid)) : 0);
         if (sc > bestScore) { bestScore = sc; best = i; }
       });
       if (best !== null) {
