@@ -11,12 +11,20 @@ export const ROLES = {
 
 // "Earn 1" means "collect income once" (docs/economy.md), the same grammar as "Dig 1".
 const ACTION_WORDS = { dig: "dig", build: "build", buy: "buy", earn: "earn" };
+/** The four kinds of animal (docs/species-and-cards.md 3.2): how a card behaves, beside its colour. */
+export const KINDS = {
+  flock: { label: "Flock", habit: "They go together" },
+  warren: { label: "Warren", habit: "They store and share" },
+  swarm: { label: "Swarm", habit: "They are many" },
+  herd: { label: "Herd", habit: "They work alone" },
+};
+
 const ROLE_LETTER = { D: "dig", B: "build", C: "buy", E: "earn", S: "special" };
 
 // code suffix -> effect kind
 // P: a pearl, taken at the end of the turn; PT: spaces on the pearl track, as if
-// that many more cards were kept (docs/core-loop.md).
-const PLUS = { M: "money", I: "income", H: "extraDraw", S: "handSize", C: "buy", D: "dig", B: "build", K: "keys", E: "earn", P: "pearl", PT: "pearlTrack" };
+// that many more cards were kept (docs/core-loop.md). N: cards drawn at once.
+const PLUS = { M: "money", I: "income", H: "extraDraw", S: "handSize", C: "buy", D: "dig", B: "build", K: "keys", E: "earn", P: "pearl", PT: "pearlTrack", N: "drawNow" };
 const MINUS = { CC: "buyDiscount", DC: "digDiscount", BC: "buildDiscount" };
 const TRASH = { T: "trashAny", TH: "trashHand", TD: "trashDiscard" };
 
@@ -43,6 +51,12 @@ export function parseEffects(text, errors = []) {
       const kind = (m[1] === "+" ? PLUS : MINUS)[m[3]];
       if (kind) { out.push({ kind, n: Number(m[2]), perDiscard: !!m[4] }); continue; }
     }
+    // "+1B/Swarm": for each Swarm card discarded. "+1C/2Flock": for every two Flock cards.
+    m = t.match(/^([+-])(\d+)([A-Z]+)\/(\d*)([A-Z][a-z]+)$/);
+    if (m && KINDS[m[5].toLowerCase()]) {
+      const kind = (m[1] === "+" ? PLUS : MINUS)[m[3]];
+      if (kind) { out.push({ kind, n: Number(m[2]), perDiscard: false, of: m[5].toLowerCase(), per: Number(m[4]) || 1 }); continue; }
+    }
     m = t.match(/^(\d+)(T|TH|TD)(\/D)?$/);
     if (m) { out.push({ kind: TRASH[m[2]], n: Number(m[1]), perDiscard: !!m[3] }); continue; }
     errors.push(`unrecognised '${t}' in "${text}"`);
@@ -59,6 +73,7 @@ export const ABILITIES = {
   surefoot: "Hills and crags cost it no more than plain ground",
   ownwood: "The wood its builds need is free and needs no source",
   tohand: "The card it buys comes to your hand",
+  alone: "Works alone: the rest of your hand is discarded, and lends nothing",
 };
 
 /**
@@ -111,6 +126,11 @@ export function cardDef(row) {
   if (also.length) def.also = also;
   for (const a of also) if (!ROLES[a] || a === role) errors.push(`'${a}' is no second colour for a ${role} card`);
   if (Number(row.pearls) > 0) def.pearls = Number(row.pearls);
+  // Its kind, and what it lends when it is discarded to boost another card.
+  const kind = (row.kind || "").trim().toLowerCase();
+  if (kind) def.kind = kind;
+  if (kind && !KINDS[kind]) errors.push(`unknown kind '${row.kind}'`);
+  if ((row.lends || "").trim()) { def.lendsText = row.lends.trim(); def.lends = parseEffects(def.lendsText, errors); }
   if (!["", "coastal", "inland", "any"].includes(def.digAnywhere)) {
     errors.push(`dig_anywhere '${row.dig_anywhere}' must be coastal, inland, any or blank`);
   }
@@ -152,8 +172,21 @@ export function legalDiscardCount(def, discards) {
   return bc.kind === "scalar";
 }
 
-/** Total effects of playing a card with `discards` cards discarded. */
-export function resolveEffects(def, discards) {
+/** A card with no choice of discards: it plays two others, or sends the whole hand away. The dial stays at 0. */
+export const noDiscards = (d) => d.boostCost.kind === "pair" || !!d.abilities?.includes("alone");
+
+/** What cards discarded to pay a boost lend it, added up (docs/species-and-cards.md 13). */
+export function lent(discardDefs) {
+  const total = {};
+  for (const d of discardDefs) for (const e of d.lends || []) total[e.kind] = (total[e.kind] || 0) + e.n;
+  return total;
+}
+
+/**
+ * Total effects of playing a card with `discards` cards discarded. Boosts that
+ * count a kind need the cards themselves (`discardDefs`).
+ */
+export function resolveEffects(def, discards, discardDefs = null) {
   const total = {};
   const add = (k, n) => { total[k] = (total[k] || 0) + n; };
   // As sim/rules.py: a /D code scales by discards wherever it appears.
@@ -161,6 +194,11 @@ export function resolveEffects(def, discards) {
   const mult = boostMultiplier(def, discards);
   if (mult > 0) {
     for (const e of def.boost) {
+      if (e.of) {
+        const n = e.n * Math.floor((discardDefs || []).filter((x) => x.kind === e.of).length / e.per);
+        if (n) add(e.kind, n);
+        continue;
+      }
       // A threshold boost fires once. A scalar boost multiplies its /D codes;
       // codes without /D on a scalar boost fire once if anything was discarded.
       add(e.kind, e.perDiscard ? e.n * discards : e.n);

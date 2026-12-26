@@ -628,3 +628,10 @@ svg.board { touch-action: pan-y; }
 .card-pearls { display: inline-flex; margin-left: auto; }
 .card-pearls + .card-cost { margin-left: .15rem; }
 .card-pearls svg.icon { width: 1.05em; height: 1.05em; margin-left: -.2em; background: #fbf5e6; border-radius: 50%; color: #3a2a1c; }
+
+/* Kinds and lending (test card set) */
+.card-kind { position: absolute; right: .35rem; bottom: .2rem; font-size: .62rem; font-weight: 700; padding: 0 .35em; border-radius: 999px; border: 1px solid currentColor; background: #fbf5e6; }
+.k-flock { color: #2c5f86; } .k-warren { color: #7a4a2b; } .k-swarm { color: #8a5a00; } .k-herd { color: #4a5a2a; }
+.card-lends { margin-top: .2rem; padding-top: .15rem; border-top: 1px dashed rgba(58,42,28,.35); }
+.card-set label { flex-wrap: wrap; justify-content: center; max-width: 100%; }
+.card-set select, label.field select { max-width: 100%; min-width: 0; }

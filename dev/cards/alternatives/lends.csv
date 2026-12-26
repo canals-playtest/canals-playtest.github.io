@@ -1,0 +1,19 @@
+id,deck,name,role,kind,base,boost_cost,boost,lends,cost,vp,copies,dig_anywhere,ability,replaces,flavour,notes
+c-ern-1,coastal,Harvest Mouse,Earn,Warren,Earn 1,,,+1M,2,,3,,,,Small wages paid daily.,The first animal that lends: seen early and easy to read. It loses its boost and costs 1 more.
+c2-dig-4,coastal-2,Sandpiper,Dig,Flock,Dig 1,D1,-1DC,+1D,5,1,2,,,c2-dig-3,Runs ahead of the others.,"A card to discard: a dig for whoever it helps. Takes the Mayfly's place, which waits for Arrives."
+c2-dig-5,coastal-2,Lemming,Dig,Warren,Dig 1. +2N,,,+1M,4,1,2,,,c2-dig-2,Brings everyone.,Two cards at once: helpers for the next turn. Takes the Lobster's place.
+c2-buy-3,coastal-2,Starling,Buy,Flock,Buy 1,D,-1CC/D. +1C/2Flock,,4,1,2,,,c2-buy-1,Never seen alone.,The Flock's habit: birds go together. Takes the Pelican's place.
+c2-buy-4,coastal-2,Weasel,Buy,Warren,Buy 1. -1CC,,,+1PT,4,1,1,,,,"Goes, and is somehow still there.","The Warren's habit: it stores. Discarded, it still counts as kept."
+i-spc-4,inland,Crane,Special,Flock,Buy 1. +2H,,,,5,4,1,,,,Counts them all in.,A larger hand for one turn.
+i2-bld-3,inland-2,Ant Queen,Build,Swarm,Build 1,D,+1B/Swarm,,5,2,1,,,,And all her daughters.,"The Swarm's habit: better in number. 7 shells in docs/species-and-cards.md 5.4, with an Arrives line still to come."
+i2-bld-4,inland-2,Aurochs,Build,Herd,Build 3. -1BC,,,,7,2,1,,alone,,Does not need your help.,"The Herd's habit: it works alone. The rest of the hand goes, and lends nothing."
+c-ern-2,,,,,,,,,,,2,,,,,Fewer copies to make room
+c2-dig-1,,,,,,,,,,,2,,,,,
+c2-bld-1,,,,,,,,,,,2,,,,,
+c2-bld-2,,,,,,,,,,,2,,,,,
+c2-buy-2,,,,,,,,,,,2,,,,,
+c2-spc-1,,,,,,,,,,,2,,,,,
+c2-spc-2,,,,,,,,,,,2,,,,,
+c2-bld-3,,,,,,,,,,,2,,,,,
+c2-ern-3,,,,,,,,,,,1,,,,,
+i-spc-3,,,,,,,,,,,1,,,,,The Crane takes its place

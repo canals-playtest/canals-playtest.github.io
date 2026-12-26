@@ -3,6 +3,7 @@
 // the setup screen has), so the text cannot drift from the table it describes.
 // The pictures are the table's own drawing: map snapshots of staged games in
 // progress (scenes.js) and the lodge, with what lies under each token.
+import { KINDS } from "./notation.js";
 import { icon, ROLE_ICON, hasSymbol } from "./sprites.js";
 import * as E from "./engine.js";
 import { rename, codeWords, harbourName } from "./words.js";
@@ -53,7 +54,7 @@ export function rulesView(game, extra = {}) {
   const typed = c.buildingTypes && types.length > 1;
   const mats = !!c.materials;
   const tolls = mats && c.hauling === "tolls";
-  const dealt = Object.values(game.defs || {}), twoColours = dealt.some((d) => d.also), pearlPrices = dealt.some((d) => d.pearls);
+  const dealt = Object.values(game.defs || {}), twoColours = dealt.some((d) => d.also), pearlPrices = dealt.some((d) => d.pearls), lends = dealt.some((d) => d.lends), kinds = dealt.some((d) => d.kind);
   const lodge = !!(game.tech && c.techBoard && c.techBoard !== "off");
   const terrain = game.board.terrain;
   const hexes = Object.values(game.board.hexes);
@@ -372,6 +373,9 @@ export function rulesView(game, extra = {}) {
           ? "At the end of each round, in each display nobody bought from, the animal that has waited longest leaves the game and the display refills."
           : "At the end of each round, the animal that has waited longest in each display leaves the game and the display refills.",
         " So the decks run down even when nobody buys.") : null,
+      lends ? h("p", {}, h("b", {}, "Some animals lend a hand. "), "When you discard one to boost another card, the turn gets what it ", h("b", {}, "Lends"), " as well as the boost. It lends nothing if you play it, if the discards do not pay for a boost, or if it goes with the rest of a hand.") : null,
+      kinds ? h("p", {}, h("b", {}, "Four kinds. "), "Each animal in the market is of a kind, marked beside its picture. The kind scores nothing by itself; a few cards ask for one. ",
+        Object.values(KINDS).map((k, i) => [i ? "; " : "", h("b", {}, k.label), `: ${k.habit.toLowerCase()}`]), ".") : null,
       pearlPrices ? h("p", {}, h("b", {}, "Some animals ask for pearls too, "), "shown beside the coin. You pay both, and nothing takes a pearl off the price.") : null,
       h("p", {}, "Read the market as a map of your future: the colours you buy are your multipliers.")),
 

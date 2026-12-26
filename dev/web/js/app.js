@@ -2,7 +2,7 @@
 // computer opponents, end-of-game report.
 import { parseCSV } from "./csv.js";
 import * as E from "./engine.js";
-import { cardDef, ROLES, displayName, hasColour, legalDiscardCount, legalDiscards, resolveEffects } from "./notation.js";
+import { cardDef, KINDS, ROLES, displayName, hasColour, legalDiscardCount, legalDiscards, lent, noDiscards, resolveEffects } from "./notation.js";
 import { renderBoard, renderTechBoard } from "./board.js";
 import { AGENTS, makeRng, setLanePrior, LANE_ROLES, bestPlay, asCommitment } from "./agents.js";
 import { makePlanner, setValueFit } from "./planner.js";
@@ -11,7 +11,7 @@ import { showRules } from "./rules.js";
 import { applyCommand } from "./commands.js";
 import { applyCardSets, CARD_SETS } from "./cardsets.js";
 import { commitmentOf } from "./dials.js";
-import { abilityWords, coloursWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
+import { abilityWords, coloursWords, lendsWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
 import { hostTable, joinTable, makeCode, cleanCode, shareLink } from "./net.js";
 import { submitReport, flushReports, sharing, setSharing, reportingAvailable, siteVersion, siteInfo, reportStatus } from "./reports.js";
 
@@ -306,7 +306,8 @@ function cardView(d, opts = {}) {
       d.cost ? h("span", { class: "card-cost", title: `costs ${d.cost}` }, icon("i-coin"), h("b", {}, d.cost)) : null),
     h("div", { class: "card-art", "aria-hidden": "true" },
       glyph ? h("span", { class: "animal" }, glyph) : icon(ROLE_ICON[d.role] || "i-special"),
-      h("span", { class: "card-role" }, ROLE_WORD[d.role])),
+      h("span", { class: "card-role" }, ROLE_WORD[d.role]),
+      d.kind ? h("span", { class: `card-kind k-${d.kind}`, title: `${KINDS[d.kind].label}: ${KINDS[d.kind].habit.toLowerCase()}` }, KINDS[d.kind].label) : null),
     h("div", { class: "card-body" },
       showCodes ? h("div", { class: "card-base" }, chips(d.baseText)) : h("div", { class: "card-base" }, baseWords(d)),
       d.digAnywhere ? h("div", { class: "card-where", title: "A land animal: may also dig away from the sea-linked network on this ground. Such a canal stays cut off until someone links it to the sea." },
@@ -316,6 +317,7 @@ function cardView(d, opts = {}) {
       d.boostCostText ? h("div", { class: "card-boost" }, showCodes
         ? [chips(d.boostCostText), ": ", d.boostText ? chips(d.boostText) : boostWords(d)]
         : [h("span", { class: "boost-cost" }, boostCost), " → ", boostWords(d)]) : null,
+      d.lends ? h("div", { class: "card-lends", title: "When this card is discarded to boost another, that turn gets this too." }, h("b", {}, "Lends: "), showCodes ? chips(d.lendsText) : lendsWords(d)) : null,
       d.flavour && !opts.compact ? h("div", { class: "card-flavour" }, d.flavour) : null),
     h("div", { class: "card-foot" }, h("span", {}, showCodes ? d.id : deckWord(d.deck)), d.vp ? h("span", { class: "vp", title: `${d.vp} VP: the Deck current counts it` }, icon("i-vp"), d.vp) : null),
     opts.badge ? h("span", { class: "badge" }, opts.badge) : null);
@@ -951,9 +953,10 @@ function poolLine(pool) {
 }
 
 function previewEffects(d, n, others = []) {
-  const pair = d.boostCost.kind === "pair", fx = pair ? {} : resolveEffects(d, n);
+  const pair = d.boostCost.kind === "pair", fx = pair ? {} : resolveEffects(d, n, others);
   if (pair) for (const x of others) for (const [k, v] of Object.entries(resolveEffects(x, 0))) fx[k] = (fx[k] || 0) + v;
-  const names = { money: "money", income: "income", keys: "keys", handSize: "hand size", dig: "dig", build: "build", buy: "buy",
+  if (!pair && n) for (const [k, v] of Object.entries(lent(others))) fx[k] = (fx[k] || 0) + v;
+  const names = { drawNow: "cards drawn at once", money: "money", income: "income", keys: "keys", handSize: "hand size", dig: "dig", build: "build", buy: "buy",
     digDiscount: "−dig cost", buildDiscount: "−build cost", buyDiscount: "−card cost", trashAny: "trash", trashHand: "trash (hand)",
     trashDiscard: "trash (discard)", extraDraw: "extra draw", pearl: "pearl", pearlTrack: "pearl track" };
   return Object.entries(fx).map(([k, v]) => `${names[k] || k} ${v > 0 ? "+" : ""}${v}`).join(", ") || "no effect";
@@ -1074,6 +1077,7 @@ function renderGame(newTurn = false) {
           else if (isDisc) sel.discards.delete(uid);
           else {
             // At the dial's number another pick takes the place of the first.
+            if (noDiscards(E.def(state, sel.play)) && !playsTwo()) return;       // it works alone
             if (held && !playsTwo() && held.n > 0 && sel.discards.size >= held.n) sel.discards.delete([...sel.discards][0]);
             if (!held || held.n > 0 || playsTwo()) sel.discards.add(uid);
           }
@@ -1099,7 +1103,7 @@ function renderGame(newTurn = false) {
       const pays = legalDiscards(d, others), wasted = held && !pair && n > 0 && !pays;
       const legal = pair ? pays : held ? n === held.n : legalDiscardCount(d, n);
       const left = pair && n ? p.hand.length - 1 - n : 0;
-      const need = pair ? "Click two other cards: both are played at once, without their boosts, and the rest of your hand is discarded." : bc.kind === "threshold" ? `Boost: discard exactly ${bc.n}.` : bc.kind === "scalar" ? "Boost: discard any number — scales per card." : "No boost on this card.";
+      const need = pair ? "Click two other cards: both are played at once, without their boosts, and the rest of your hand is discarded." : bc.kind === "threshold" ? `Boost: discard exactly ${bc.n}.` : bc.kind === "scalar" ? "Boost: discard any number — scales per card." : noDiscards(d) ? "It works alone: the rest of your hand is discarded, and lends nothing." : "No boost on this card.";
       controls = h("div", { class: "controls" },
         held ? dialLine(held, p, n) : null,
         h("p", {}, h("b", {}, displayName(d)), " — ", need, bc.kind !== "none" && !pair ? " Click other cards to discard them." : ""),
@@ -1110,7 +1114,7 @@ function renderGame(newTurn = false) {
             const play = sel.play, discards = [...sel.discards];
             sel = { play: null, discards: new Set() };
             act({ type: "play", play, discards });
-          } }, pair && n ? `Play ${n === 1 ? "it" : "both"}${left > 0 ? ` and discard ${left}` : ""}` : n ? `Play and discard ${n}` : "Play"),
+          } }, noDiscards(d) && !pair && p.hand.length > 1 ? `Play and discard ${p.hand.length - 1}` : pair && n ? `Play ${n === 1 ? "it" : "both"}${left > 0 ? ` and discard ${left}` : ""}` : n ? `Play and discard ${n}` : "Play"),
           ...E.boardBoosts(state, state.current, d).map((b) => {
             const ok = E.boardBoostLegal(state, b, [...sel.discards]) && (!held || n === held.n);
             return h("button", { disabled: !ok || null, title: `Board boost (${E.techName(state, b)}): ${E.BOARD_BOOSTS[b].text}, instead of the card's own boost`, onclick: () => {
@@ -1630,18 +1634,20 @@ function commitControls(hand, me, vi, acting) {
   for (const uid of p.hand) hand.append(cardView(E.def(state, uid), { key: `c${uid}`, cls: sel.play === uid ? "selected" : "clickable", badge: sel.play === uid ? "YOUR CARD" : null,
     onclick: () => { sel.play = sel.play === uid ? null : uid; renderGame(); } }));
   if (sel.play === null || !p.hand.includes(sel.play)) { sel.play = null; return h("div", { class: "controls" }, h("p", {}, "Choose the card you will play this round. Nobody sees it until everyone has chosen.")); }
-  const d = E.def(state, sel.play), pair = d.boostCost.kind === "pair", max = p.hand.length - 1;
-  if (sel.dial === undefined || (pair && sel.dial !== "paw") || (sel.dial !== "paw" && sel.dial > max)) sel.dial = 0;
+  const d = E.def(state, sel.play), pair = d.boostCost.kind === "pair", fixed = noDiscards(d), max = p.hand.length - 1;
+  if (sel.dial === undefined || (fixed && sel.dial !== "paw") || (sel.dial !== "paw" && sel.dial > max)) sel.dial = 0;
   const pays = (n) => n === 0 || (d.boostCost.kind === "colour" ? n === 1 && p.hand.some((u) => u !== sel.play && hasColour(E.def(state, u), d.boostCost.role)) : legalDiscardCount(d, n));
   const stop = (v, label, title) => h("button", { class: `dial-stop${sel.dial === v ? " on" : ""}`, role: "radio", "aria-checked": sel.dial === v ? "true" : "false", title, onclick: () => { sel.dial = v; renderGame(); } }, label);
   return h("div", { class: "controls" },
     h("div", { class: "dial", role: "radiogroup", "aria-label": "How many cards you will discard" },
-      (pair ? [0] : Array.from({ length: max + 1 }, (_, n) => n)).map((n) => stop(n, String(n), n ? `Discard ${n} with it` : "Discard nothing")),
+      (fixed ? [0] : Array.from({ length: max + 1 }, (_, n) => n)).map((n) => stop(n, String(n), n ? `Discard ${n} with it` : "Discard nothing")),
       state.config.forageOne > 0 ? stop("paw", PAW, `Forage: this card for ${state.config.forageOne}${state.config.forageHand > 0 ? `, or your whole hand for ${state.config.forageHand}` : ""}`) : null),
     h("p", {}, sel.dial === "paw" ? `Forage: on your turn, this card for ${state.config.forageOne} money, or your whole hand for ${state.config.forageHand}.`
+      : fixed && !pair ? `This card works alone: the rest of your hand is discarded with it, and lends nothing. Its dial stays at 0. Gives: ${previewEffects(d, 0)}.`
       : pair ? "This card plays two others. You choose them on your turn; its dial stays at 0."
       : [`On your turn you play it and discard ${sel.dial === 0 ? "nothing" : `${sel.dial} other card${sel.dial === 1 ? "" : "s"}`}. `, `Gives: ${previewEffects(d, pays(sel.dial) ? sel.dial : 0)}.`,
-        pays(sel.dial) ? "" : h("span", { class: "warn" }, " That number does not pay its boost.")]),
+        pays(sel.dial) ? "" : h("span", { class: "warn" }, " That number does not pay its boost."),
+        sel.dial > 0 && pays(sel.dial) && p.hand.some((u) => u !== sel.play && E.def(state, u).lends) ? " A card that lends adds to that, if you discard it." : ""]),
     h("p", { class: "hint" }, "The lowest dial acts first."),
     h("button", { class: "primary", onclick: () => {
       const uid = sel.play, paw = sel.dial === "paw", n = sel.dial;
@@ -1653,7 +1659,7 @@ function commitControls(hand, me, vi, acting) {
 /** On your turn: what the dial says, and the pearl that turns it. */
 function dialLine(held, p) {
   const turn = (by) => h("button", { class: "ghost small-btn", title: "Once a turn. The order of play does not change.", onclick: () => act({ type: "dial", by }) }, `1 pearl: turn it to ${held.n + by}`);
-  const free = (p.pearls || 0) > 0 && !state.turn.dialTurned && E.def(state, held.uid).boostCost.kind !== "pair";
+  const free = (p.pearls || 0) > 0 && !state.turn.dialTurned && !noDiscards(E.def(state, held.uid));
   return h("p", { class: "row wrap dial-line" }, h("span", { class: "dial-face" }, held.n), h("span", {}, "is what your dial says."),
     free && held.n > 0 ? turn(-1) : null, free && held.n < p.hand.length - 1 ? turn(1) : null);
 }

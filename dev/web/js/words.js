@@ -4,7 +4,7 @@
 // masteries, currents) over the engine's (key tiles, keys, Reach, Special,
 // the technology board, capstones, lanes). Rules and ids are unchanged: this
 // is presentation only.
-import { parseEffects, ABILITIES } from "./notation.js";
+import { parseEffects, ABILITIES, KINDS } from "./notation.js";
 
 // --------------------------------------------------------------------------- //
 // Vocabulary
@@ -48,7 +48,8 @@ const times = (n) => (n === 1 ? "" : n === 2 ? " twice" : ` ${n} times`);
 
 /** One effect as a phrase. `lead`: it is the card's main action ("Dig 1" reads "Dig 1 canal"). */
 function phrase(e, lead) {
-  const n = e.n, each = e.perDiscard ? " for each card discarded" : "";
+  const n = e.n, each = e.of ? (e.per > 1 ? ` for every ${e.per === 2 ? "two" : e.per} ${KINDS[e.of].label} cards discarded` : ` for each ${KINDS[e.of].label} card discarded`)
+    : e.perDiscard ? " for each card discarded" : "";
   switch (e.kind) {
     case "dig": return (lead ? `Dig ${plural(n, "canal")}` : `${plural(n, "more dig")}`) + each;
     case "build": return (lead ? `Build ${n}` : `${plural(n, "more build")}`) + each;
@@ -61,6 +62,7 @@ function phrase(e, lead) {
     case "pearlTrack": return `${plural(n, "step")} on your pearl track` + each;
     case "handSize": return `hand size ${n > 0 ? "+" : ""}${n}, for good` + each;
     case "extraDraw": return `draw ${plural(n, "more card")} at the end of the turn` + each;
+    case "drawNow": return `draw ${plural(n, "card")} at once` + each;
     case "digDiscount": return `${n} less to dig` + each;
     case "buildDiscount": return `${n} less to build` + each;
     case "buyDiscount": return `${n} off a card` + each;
@@ -94,6 +96,9 @@ export function coloursWords(d) {
   const all = [d.role, ...(d.also || [])].map((r) => ROLE_WORD[r]);
   return `Counts as ${all.slice(0, -1).join(", ")} or ${all.at(-1)}`;
 }
+
+/** What a card lends when it is discarded to boost another: "1 more dig". */
+export const lendsWords = (d) => (d.lends || []).map((e) => (e.kind === "pearlTrack" && e.n === 1 ? "still counts as a card kept" : phrase(e, false))).join(", ");
 
 /** What a card may do that no code says, as sentences. */
 export const abilityWords = (d) => (d.abilities || []).map((a) => ABILITIES[a]).filter(Boolean);
@@ -132,6 +137,8 @@ const ANIMAL = {
   Hedgehog: "🦔", "Golden Eagle": "🦅", Elk: "🦌", Lynx: "🐈",
   Hare: "🐇", Mayfly: "🦟", Goat: "🐐", "Carpenter Bee": "🐝", "Roe Deer": "🦌", Swift: "🐦",
   Bumblebee: "🐝", "Black Rat": "🐀", Nuthatch: "🐦", Stoat: "🦡",
+  Reindeer: "🦌", "Paper Wasp": "🐝", Bear: "🐻", Sandpiper: "🐦", Lemming: "🐁", Starling: "🐦", Weasel: "🦡", Crane: "🦩",
+  "Ant Queen": "🐜", Aurochs: "🐂",
 };
 export const animalGlyph = (name) => ANIMAL[name] || null;
 

@@ -8,6 +8,7 @@
 import * as E from "./engine.js";
 import { greedyTurn, bestPlay, asCommitment, boostChoices, makeRng } from "./agents.js";
 import { sampleWorld } from "./projects.js";
+import { noDiscards } from "./notation.js";
 
 const FAST = { fast: true };
 
@@ -26,7 +27,7 @@ export class GuessingBot {
   options(st) {
     const hand = E.currentPlayer(st).hand, seen = new Set(), out = [];
     for (const uid of hand) for (const disc of boostChoices(st, uid, hand.filter((u) => u !== uid))) {
-      const c = { uid, n: E.def(st, uid).boostCost.kind === "pair" ? 0 : disc.length }, k = `${st.cards[uid]}|${c.n}`;
+      const c = { uid, n: noDiscards(E.def(st, uid)) ? 0 : disc.length }, k = `${st.cards[uid]}|${c.n}`;
       if (!seen.has(k)) { seen.add(k); out.push(c); }
     }
     return out;
@@ -70,7 +71,7 @@ export function commitmentOf(st, turn) {
   turn(view);
   const rec = view.history[0], uid = hand.find((u) => st.cards[u] === rec?.card);
   if (uid === undefined) return { uid: hand[0], paw: true };   // it foraged
-  return { uid, n: E.def(st, uid).boostCost.kind === "pair" ? 0 : Math.min(rec.discards, hand.length - 1) };
+  return { uid, n: noDiscards(E.def(st, uid)) ? 0 : Math.min(rec.discards, hand.length - 1) };
 }
 
 /** The planner's choice of card and number, the greedy bot's hand in carrying it out. */

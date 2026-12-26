@@ -56,7 +56,7 @@ export function applyCommand(state, cmd) {
   if (state.over) return fail("the game is over");
   let res, reveals = false, ended = false;
   switch (cmd.type) {
-    case "play": res = E.playCard(state, cmd.play, cmd.discards, cmd.board || null); break;
+    case "play": res = E.playCard(state, cmd.play, cmd.discards, cmd.board || null); reveals = !!state.turn?.effects?.drawNow; break;   // cards drawn at once
     case "commit": res = E.commit(state, cmd.paw ? { uid: cmd.uid, paw: true } : { uid: cmd.uid, n: cmd.n }, cmd.seat); ended = res.ok; reveals = true; break;
     case "withdraw": res = E.withdraw(state, cmd.seat); reveals = true; break;
     case "dial": res = E.turnDial(state, cmd.by); break;

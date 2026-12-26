@@ -8,7 +8,7 @@
 //
 // The state is plain JSON (RNG included), so undo and autosave are JSON copies.
 
-import { cardDef, resolveEffects, legalDiscards, parseEffects, displayName, hasColour, ROLES } from "./notation.js";
+import { cardDef, resolveEffects, legalDiscards, parseEffects, displayName, hasColour, lent, noDiscards, ROLES } from "./notation.js";
 import SHARED from "../../rules/defaults.json" with { type: "json" };
 
 // Every rule value lives in rules/defaults.json, shared with sim/rules.py.
@@ -813,7 +813,7 @@ export function canCommit(state, c, seat = state.current) {
   if (!p.hand.includes(c?.uid)) return fail("card not in hand");
   if (c.paw) return state.config.forageOne > 0 ? OK : fail("no foraging");
   if (!Number.isInteger(c.n) || c.n < 0 || c.n >= p.hand.length) return fail(`the dial goes from 0 to ${p.hand.length - 1}`);
-  if (playsTwo(def(state, c.uid)) && c.n) return fail("a card that plays two others is committed with the dial at 0");
+  if (noDiscards(def(state, c.uid)) && c.n) return fail(`a card that ${playsTwo(def(state, c.uid)) ? "plays two others" : "works alone"} is committed with the dial at 0`);
   return OK;
 }
 
@@ -855,7 +855,7 @@ export function turnDial(state, by) {
   const c = heldTo(state), p = currentPlayer(state);
   if (state.turn?.phase !== "choose" || !c || c.paw) return fail("no dial to turn");
   if (state.turn.dialTurned) return fail("once a turn");
-  if (playsTwo(def(state, c.uid))) return fail("this card has no discards");
+  if (noDiscards(def(state, c.uid))) return fail("this card has no discards");
   if (![1, -1].includes(by) || c.n + by < 0 || c.n + by >= p.hand.length) return fail("the dial does not go there");
   if ((p.pearls || 0) < 1) return fail("needs a pearl");
   p.pearls--; p.stats.pearlsSpent = (p.stats.pearlsSpent || 0) + 1; p.stats.dialsTurned = (p.stats.dialsTurned || 0) + 1;
@@ -898,6 +898,11 @@ function applyEffects(state, p, fx) {
     else if (k === "keys") p.keys += n;
     else if (k === "handSize") p.handSize = Math.min(state.config.handSizeCap || Infinity, p.handSize + n);
     else if (k === "earn") earn(state, p, n);
+    else if (k === "drawNow") {
+      const had = p.hand.length;
+      drawTo(state, p, had + n);
+      log(state, `${p.name} draws ${p.hand.length - had}.`);
+    }
     else pool[k] = (pool[k] || 0) + n;
   }
 }
@@ -963,7 +968,9 @@ export function playCard(state, uid, discardUids = [], board = null) {
   // their base lines, and what is left of the hand is discarded.
   const pair = !board && d.boostCost.kind === "pair" && discardUids.length ? discardUids : null;
   const playing = pair ? [uid, ...pair] : [uid];
-  const rest = pair ? p.hand.filter((u) => !playing.includes(u)) : discardUids;
+  // One that works alone sends the rest of the hand away too.
+  const alone = !pair && !!d.abilities?.includes("alone");
+  const rest = pair || alone ? p.hand.filter((u) => !playing.includes(u)) : discardUids;
 
   // As sim/rules.py: the played card goes straight to the discard pile. One
   // that lives a day (ability "oneday") goes out of the game.
@@ -994,20 +1001,26 @@ export function playCard(state, uid, discardUids = [], board = null) {
   t.secondWind = false;
   t.pool = NEW_POOL();
   if (carry) for (const [k, n] of Object.entries(carry)) t.pool[k] = (t.pool[k] || 0) + n;
-  const fx = board ? { ...resolveEffects(d, 0) } : pair ? {} : resolveEffects(d, wasted ? 0 : discardUids.length);
+  const fx = board ? { ...resolveEffects(d, 0) } : pair ? {} : resolveEffects(d, wasted ? 0 : discardUids.length, discardUids.map((u) => def(state, u)));
   if (pair) for (const x of acting) for (const [k, n] of Object.entries(resolveEffects(x, 0))) fx[k] = (fx[k] || 0) + n;
   if (board) {
     const x = BOARD_BOOSTS[board];
     for (const [k, n] of Object.entries(x.fx)) fx[k] = (fx[k] || 0) + n * (x.perCard ? discardUids.length : 1);
     t.boardBoost = board;
   } else t.boardBoost = null;
+  // Cards that pay a boost, the card's or the board's, lend what they lend. Those
+  // discarded for nothing (a dial that does not pay, two at once, one alone) do not.
+  const lenders = pair || alone || wasted ? [] : discardUids.map((u) => def(state, u)).filter((x) => x.lends);
+  for (const [k, n] of Object.entries(lent(lenders))) fx[k] = (fx[k] || 0) + n;
+  if (lenders.length) p.stats.lent = (p.stats.lent || 0) + lenders.length;
   t.effects = fx;
   p.stats.turns++;
   p.stats.playedByRole[d.role] = (p.stats.playedByRole[d.role] || 0) + 1;
   if (pair) { for (const x of acting) p.stats.playedByRole[x.role] = (p.stats.playedByRole[x.role] || 0) + 1; p.stats.discarded += rest.length; }
+  else if (alone) p.stats.discarded += rest.length;
   else if (wasted) { p.stats.wastedDials = (p.stats.wastedDials || 0) + 1; p.stats.discarded += rest.length; }
   else if (rest.length) { p.stats.boosted++; p.stats.discarded += rest.length; }
-  log(state, `${p.name} plays ${displayName(d)}${pair ? `, and with it ${acting.map(displayName).join(" and ")}` : ""}${rest.length ? ` discarding ${rest.length}` : ""}${board ? ` (board boost: ${techName(state, board)})` : ""}.`);
+  log(state, `${p.name} plays ${displayName(d)}${pair ? `, and with it ${acting.map(displayName).join(" and ")}` : ""}${rest.length ? ` discarding ${rest.length}` : ""}${board ? ` (board boost: ${techName(state, board)})` : ""}.${lenders.length ? ` ${lenders.map(displayName).join(" and ")} ${lenders.length === 1 ? "lends" : "lend"} a hand.` : ""}`);
   applyEffects(state, p, fx);
   return OK;
 }

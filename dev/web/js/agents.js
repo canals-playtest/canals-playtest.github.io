@@ -17,7 +17,7 @@
 // Without one it plays exactly as before.
 
 import * as E from "./engine.js";
-import { legalDiscards, parseEffects, hasColour } from "./notation.js";
+import { legalDiscards, parseEffects, hasColour, noDiscards } from "./notation.js";
 
 /**
  * What an unclaimed site token on hk is worth to whoever builds there, in
@@ -45,11 +45,25 @@ export function makeRng(seed) {
   };
 }
 
+/** Every way to take some of these cards, the same designs once. */
+function choices(s, uids) {
+  const seen = new Set(), out = [];
+  for (let m = 1; m < 1 << Math.min(uids.length, 7); m++) {
+    const ds = uids.filter((_, i) => m & (1 << i)), k = ds.map((u) => s.cards[u]).sort().join("|");
+    if (!seen.has(k)) { seen.add(k); out.push(ds); }
+  }
+  return out;
+}
+
 /** Discard choices that legally pay a card's boost: [] plus one representative per legal count. */
 export function boostChoices(s, uid, rest) {
   const d = E.def(s, uid), bc = d.boostCost;
   const cheapest = [...rest].sort((a, b) => E.def(s, a).cost - E.def(s, b).cost);
   const out = [[]];
+  // When it matters which cards go (one lends, or the boost counts a kind), every choice of designs.
+  if ((bc.kind === "threshold" || bc.kind === "scalar" || bc.kind === "colour") && (d.boost.some((e) => e.of) || rest.some((u) => E.def(s, u).lends))) {
+    return [[], ...choices(s, cheapest)].filter((ds) => legalDiscards(d, ds.map((u) => E.def(s, u))));
+  }
   if (bc.kind === "threshold" && rest.length >= bc.n) out.push(cheapest.slice(0, bc.n));
   if (bc.kind === "scalar") for (let n = 1; n <= rest.length; n++) out.push(cheapest.slice(0, n));
   if (bc.kind === "colour") { const c = cheapest.find((u) => hasColour(E.def(s, u), bc.role)); if (c) out.push([c]); }
@@ -75,7 +89,7 @@ export function randomTurn(s, rnd) {
   if (s.turn?.phase === "commit") {
     const hand = E.currentPlayer(s).hand, uid = pick(hand);
     if (rnd() < 0.05 && E.canCommit(s, { uid, paw: true }).ok) return E.commit(s, { uid, paw: true });
-    return E.commit(s, { uid, n: E.def(s, uid).boostCost.kind === "pair" ? 0 : Math.floor(rnd() * hand.length) });
+    return E.commit(s, { uid, n: noDiscards(E.def(s, uid)) ? 0 : Math.floor(rnd() * hand.length) });
   }
   const p = E.currentPlayer(s), held = E.heldTo(s);
   if (!p.hand.length) return E.pass(s);
@@ -354,7 +368,7 @@ export function greedyTurn(s, rnd = null, intent = null, opts = null) {
 /** A play as a commitment: its card, and how many it discards (none for a card that plays two others). */
 export function asCommitment(s, play) {
   if (play.forage !== undefined) return { uid: play.forage === "hand" ? E.currentPlayer(s).hand[0] : play.forage, paw: true };
-  return { uid: play.uid, n: E.def(s, play.uid).boostCost.kind === "pair" ? 0 : play.disc.length };
+  return { uid: play.uid, n: noDiscards(E.def(s, play.uid)) ? 0 : play.disc.length };
 }
 
 /** The discards a player held to a dial may choose between: exactly that many, paying the boost where they can. */

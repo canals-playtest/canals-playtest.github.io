@@ -21,6 +21,7 @@ import { hasColour } from "./notation.js";
 const MONEY_VP = 0.3;
 const INCOME_VP = 1.0;
 const PEARL_VP = 0.8;
+const LEND_WORTH = { money: 0.8, dig: 2.5, build: 3, buy: 3, pearlTrack: 0.4 };   // what a discard brings with it
 /**
  * The animals you own are future turns, which a few rounds of look-ahead never
  * see: without this the search bots bought half as many cards as the greedy
@@ -343,7 +344,15 @@ export class SearchBot {
         .map((u) => [u, this.prior(st, { uid: u, opt: 0 })]).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([u]) => u);
     }
     const pool = E.currentPlayer(st).hand.filter((u) => u !== played && (typeof opt !== "string" || hasColour(E.def(st, u), opt)));
-    pool.sort((a, b) => this.cardValue(st, a, weight) - this.cardValue(st, b, weight));
+    // Least wanted first; one that lends, or that the boost counts, sooner.
+    const boost = E.def(st, played).boost, cost = (u) => {
+      const x = E.def(st, u);
+      let v = this.cardValue(st, u, weight);
+      for (const e of x.lends || []) v -= 2 * (LEND_WORTH[e.kind] ?? 1) * e.n;
+      for (const e of boost) if (e.of && e.of === x.kind) v -= 4 / e.per;
+      return v;
+    };
+    pool.sort((a, b) => cost(a) - cost(b));
     return pool.slice(0, typeof opt === "string" ? 1 : opt);
   }
 

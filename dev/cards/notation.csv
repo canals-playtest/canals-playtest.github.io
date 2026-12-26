@@ -42,3 +42,6 @@ XS,discard a Special card,Discard a Special (purple) card from your hand,discard
 -1BC/D,-1 build cost each,Reduce the cost of a build by 1 per card discarded,discount
 +1M/D,1 money each,Gain 1 money per card discarded,money
 +1D/D,1 dig each,Get one extra dig per card discarded (pay full cost),dig
++2N,draw 2 now,Draw 2 cards at once (not at the end of the turn),hand
++1B/Swarm,1 build a Swarm card,Get one extra build for each Swarm card discarded,build
++1C/2Flock,1 buy a pair of Flock,Buy one extra card for every two Flock cards discarded,buy
