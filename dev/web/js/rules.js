@@ -53,6 +53,7 @@ export function rulesView(game, extra = {}) {
   const typed = c.buildingTypes && types.length > 1;
   const mats = !!c.materials;
   const tolls = mats && c.hauling === "tolls";
+  const dealt = Object.values(game.defs || {}), twoColours = dealt.some((d) => d.also), pearlPrices = dealt.some((d) => d.pearls);
   const lodge = !!(game.tech && c.techBoard && c.techBoard !== "off");
   const terrain = game.board.terrain;
   const hexes = Object.values(game.board.hexes);
@@ -183,6 +184,7 @@ export function rulesView(game, extra = {}) {
         weighted ? [`Starting cards count ${w("starting")}, coast cards ${w("coastal")}, seasoned coast and meadow cards ${w("coastal-2")}`,
           w("starting") === 0 ? ", so throwing out a starting card costs you nothing. " : ". "] : "",
         role("earn", "Earn"), " cards count for no current: they are your purse."),
+      twoColours ? h("p", {}, h("b", {}, "Cards of two colours "), "are either. When a boost asks for a colour, such a card will do for each of its own. At the end it counts under one of them only, whichever scores you more; the table works that out for you.") : null,
       steps ? h("div", { class: "box" }, h("b", {}, "Counting up. "), "Add up a colour's cards, then read its multiplier here:",
         h("table", { class: "steps" },
           h("tr", {}, h("th", {}, "Count"), steps.map(([at], i) => h("td", {}, i + 1 < steps.length ? (steps[i + 1][0] - 1 > at ? `${at}–${steps[i + 1][0] - 1}` : `${at}`) : `${at}+`))),
@@ -370,6 +372,7 @@ export function rulesView(game, extra = {}) {
           ? "At the end of each round, in each display nobody bought from, the animal that has waited longest leaves the game and the display refills."
           : "At the end of each round, the animal that has waited longest in each display leaves the game and the display refills.",
         " So the decks run down even when nobody buys.") : null,
+      pearlPrices ? h("p", {}, h("b", {}, "Some animals ask for pearls too, "), "shown beside the coin. You pay both, and nothing takes a pearl off the price.") : null,
       h("p", {}, "Read the market as a map of your future: the colours you buy are your multipliers.")),
 
     // ----------------------------------------------------- money and pearls

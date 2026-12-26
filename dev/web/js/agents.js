@@ -17,7 +17,7 @@
 // Without one it plays exactly as before.
 
 import * as E from "./engine.js";
-import { legalDiscards, parseEffects } from "./notation.js";
+import { legalDiscards, parseEffects, hasColour } from "./notation.js";
 
 /**
  * What an unclaimed site token on hk is worth to whoever builds there, in
@@ -52,7 +52,7 @@ export function boostChoices(s, uid, rest) {
   const out = [[]];
   if (bc.kind === "threshold" && rest.length >= bc.n) out.push(cheapest.slice(0, bc.n));
   if (bc.kind === "scalar") for (let n = 1; n <= rest.length; n++) out.push(cheapest.slice(0, n));
-  if (bc.kind === "colour") { const c = cheapest.find((u) => E.def(s, u).role === bc.role); if (c) out.push([c]); }
+  if (bc.kind === "colour") { const c = cheapest.find((u) => hasColour(E.def(s, u), bc.role)); if (c) out.push([c]); }
   if (bc.kind === "pair") {          // two other cards at once: every pair of designs, or the one there is
     const seen = new Set();
     for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
@@ -258,11 +258,11 @@ function greedyActions(s, intent = null, fast = false) {
       E.marketCards(s).forEach((uid, i) => {
         if (!E.canBuy(s, i).ok) return;
         const d = E.def(s, uid);
-        const liked = (intent?.buyRole?.[d.role] || 0) + (intent?.buyCard?.[s.cards[uid]] || 0);
+        const liked = (intent?.buyRole ? Math.max(0, ...[d.role, ...(d.also || [])].map((r) => intent.buyRole[r] || 0)) : 0) + (intent?.buyCard?.[s.cards[uid]] || 0);
         if (keep && !liked && p.money - E.buyCost(s, uid) < keep) return;
         const thins = intent?.buyTrash && [...(d.base || []), ...(d.boost || [])].some((e) => String(e.kind).startsWith("trash")) ? intent.buyTrash : 0;
         const learned = intent?.cardWorth ? intent.cardWorth(uid) : 0;   // what a learning bot has found this animal worth
-        const sc = d.cost + (d.role === "special" ? 5 : 0) + d.vp + liked + thins + learned;
+        const sc = d.cost + 2 * (d.pearls || 0) + (d.role === "special" ? 5 : 0) + d.vp + liked + thins + learned;
         if (sc > bestScore) { bestScore = sc; best = i; }
       });
       if (best !== null) {

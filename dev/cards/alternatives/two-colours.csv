@@ -1,0 +1,9 @@
+id,deck,name,role,also,base,boost_cost,boost,cost,pearls,vp,copies,dig_anywhere,ability,replaces,flavour,notes
+c2-ern-2,coastal-2,Bumblebee,Earn,Dig,Earn 1,XD,+1D,4,,,2,,,,Should not be able to.,"Two colours (docs/species-and-cards.md 9.2). Yellow has no current, so at the end it is a Dig card that earns."
+c2-ern-3,coastal-2,Black Rat,Earn,Buy,Earn 1. Buy 1,,,6,,,2,,,,"Came by ship; knows every price.","Earn, then spend it, in one turn."
+i-ern-2,inland,Nuthatch,Earn,Build,Earn 1. +1I,D1,+1M,5,,,2,,,i-bld-1,Plasters its own front door.,"Takes the Beaver's place: the Beaver is to be a family."
+i-dig-5,inland,Badger,Dig,Build,Dig 1. -1DC,,,5,,,3,inland,,i-dig-1,"Digs halls, not holes.","Dig or Build. A card that digs may count as Build but not as Buy: digs make the open water that Buy cards multiply. Takes the Mole's place."
+i-ern-3,inland,Stoat,Earn,Dig Build Buy,Earn 1,D1,+1M,4,,,2,,,,Changes its coat.,"Any colour but Guide, whose number is limited on purpose."
+i2-spc-4,inland-2,Swift,Special,,,P2,,4,1,4,2,,,,Has not landed since spring.,"With the pearl price: 4 shells and a pearl, for 6."
+i2-spc-1,inland-2,Golden Eagle,Special,,Build 2. +1H,D2,+1B,7,1,7,3,,,,Sees every site at once.,"With the pearl price: 7 shells and a pearl, for 9."
+i2-spc-2,inland-2,Elk,Special,,+1S. Dig 2,D3,+2D,5,2,7,2,inland,,,Breaks trail for the herd.,"With the pearl price: 5 shells and 2 pearls, for 9."

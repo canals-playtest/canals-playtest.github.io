@@ -2,16 +2,16 @@
 // computer opponents, end-of-game report.
 import { parseCSV } from "./csv.js";
 import * as E from "./engine.js";
-import { cardDef, ROLES, displayName, legalDiscardCount, legalDiscards, resolveEffects } from "./notation.js";
+import { cardDef, ROLES, displayName, hasColour, legalDiscardCount, legalDiscards, resolveEffects } from "./notation.js";
 import { renderBoard, renderTechBoard } from "./board.js";
 import { AGENTS, makeRng, setLanePrior, LANE_ROLES, bestPlay, asCommitment } from "./agents.js";
 import { makePlanner, setValueFit } from "./planner.js";
 import { installSprites, icon, crest, ROLE_ICON, hasSymbol } from "./sprites.js";
 import { showRules } from "./rules.js";
 import { applyCommand } from "./commands.js";
-import { applyCardSet, CARD_SETS } from "./cardsets.js";
+import { applyCardSets, CARD_SETS } from "./cardsets.js";
 import { commitmentOf } from "./dials.js";
-import { abilityWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
+import { abilityWords, coloursWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
 import { hostTable, joinTable, makeCode, cleanCode, shareLink } from "./net.js";
 import { submitReport, flushReports, sharing, setSharing, reportingAvailable, siteVersion, siteInfo, reportStatus } from "./reports.js";
 
@@ -33,9 +33,10 @@ const SOURCES = {
   classicHexes: [repo("board/alternatives/hexes-classic-9x6.csv")],
   stage1Hexes: [repo("board/alternatives/hexes-stage1.csv")],
   altMarket: [repo("cards/alternatives/market-sample.csv")],
-  altSixAnimals: [repo(CARD_SETS["six-animals"].file)],
   notation: [repo("cards/notation.csv")],
 };
+// The test card sets' files (cardsets.js), each under its own path.
+for (const f of new Set(Object.values(CARD_SETS).flatMap((x) => x.files))) SOURCES[`alt:${f}`] = [repo(f)];
 
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -198,7 +199,7 @@ function fixSeats(cfg) {
 }
 
 /** The cards of a setup: the game's own, or with a test set laid over them (cardsets.js). */
-const cardsFor = (cfg) => (cfg?.cardSet === "six-animals" ? applyCardSet(data.cards, data.altSixAnimals) : data.cards);
+const cardsFor = (cfg) => applyCardSets(data.cards, (CARD_SETS[cfg?.cardSet]?.files || []).map((f) => data[`alt:${f}`] || []));
 
 /** Change the card set of the setup being edited, with that set's own copies. */
 function chooseCardSet(set) {
@@ -291,6 +292,8 @@ let showCodes = !!store.get("canals.codes");
 
 function cardView(d, opts = {}) {
   const r = ROLES[d.role];
+  // A card of two colours wears both on its band; one of any colour, all it may be.
+  const band = d.also ? `background: linear-gradient(100deg, ${[d.role, ...d.also].map((x, i, a) => `var(--${ROLES[x].colour}) ${Math.round(100 * i / a.length + (i ? 4 : 0))}% ${Math.round(100 * (i + 1) / a.length - (i < a.length - 1 ? 4 : 0))}%`).join(", ")})` : null;
   const glyph = animalGlyph(d.name);
   const boostCost = boostCostWords(d);
   const tip = [d.flavour, showCodes ? null : `${d.baseText}${d.boostCostText ? ` · ${d.boostCostText}: ${d.boostText}` : ""}`].filter(Boolean).join("\n");
@@ -298,7 +301,8 @@ function cardView(d, opts = {}) {
     class: `card c-${r.colour}${opts.cls ? " " + opts.cls : ""}`, "data-key": opts.key || null,
     title: tip || null, onclick: opts.onclick || null,
   },
-    h("div", { class: "card-band" }, icon(ROLE_ICON[d.role] || "i-special"), h("span", { class: "card-name" }, displayName(d)),
+    h("div", { class: "card-band", style: band }, icon(ROLE_ICON[d.role] || "i-special"), h("span", { class: "card-name" }, displayName(d)),
+      d.pearls ? h("span", { class: "card-pearls", title: `and ${d.pearls} pearl${d.pearls === 1 ? "" : "s"}` }, Array.from({ length: d.pearls }, () => icon("i-pearl"))) : null,
       d.cost ? h("span", { class: "card-cost", title: `costs ${d.cost}` }, icon("i-coin"), h("b", {}, d.cost)) : null),
     h("div", { class: "card-art", "aria-hidden": "true" },
       glyph ? h("span", { class: "animal" }, glyph) : icon(ROLE_ICON[d.role] || "i-special"),
@@ -307,6 +311,7 @@ function cardView(d, opts = {}) {
       showCodes ? h("div", { class: "card-base" }, chips(d.baseText)) : h("div", { class: "card-base" }, baseWords(d)),
       d.digAnywhere ? h("div", { class: "card-where", title: "A land animal: may also dig away from the sea-linked network on this ground. Such a canal stays cut off until someone links it to the sea." },
         WHERE_WORDS[d.digAnywhere]) : null,
+      d.also ? h("div", { class: "card-ability", title: "For a boost that asks for a colour it is either. At the end it counts as one of them only, whichever scores you more." }, coloursWords(d), ".") : null,
       abilityWords(d).map((t) => h("div", { class: "card-ability" }, t, ".")),
       d.boostCostText ? h("div", { class: "card-boost" }, showCodes
         ? [chips(d.boostCostText), ": ", d.boostText ? chips(d.boostText) : boostWords(d)]
@@ -353,10 +358,10 @@ function renderSetup() {
   for (const d of defs) (groups[d.deck || "other"] ||= []).push(d);
 
   const deckRow = (d) => h("tr", { class: d.errors.length ? "bad" : "" },
-    h("td", {}, h("span", { class: `dot c-${ROLES[d.role].colour}` }, icon(ROLE_ICON[d.role])), " ", displayName(d)),
+    h("td", {}, h("span", { class: `dot c-${ROLES[d.role].colour}` }, icon(ROLE_ICON[d.role])), " ", displayName(d), d.also ? h("span", { class: "muted" }, ` / ${d.also.map((x) => ROLE_WORD[x]).join(", ")}`) : null),
     h("td", { class: "mono" }, d.id),
     h("td", {}, chips(d.baseText), d.boostCostText ? [" · ", chips(d.boostCostText), ": ", chips(d.boostText)] : null),
-    h("td", { class: "n" }, d.cost || ""), h("td", { class: "n" }, d.vp || ""),
+    h("td", { class: "n" }, d.cost || "", d.pearls ? ` + ${d.pearls} pearl${d.pearls === 1 ? "" : "s"}` : ""), h("td", { class: "n" }, d.vp || ""),
     h("td", {}, h("input", { type: "number", min: 0, class: "small", value: setup.startingDeck[d.id] || 0,
       onchange: (e) => { setup.startingDeck[d.id] = Number(e.target.value); saveSetup(); renderSummary(); } })),
     h("td", {}, h("input", { type: "number", min: 0, class: "small", value: setup.market[d.id] || 0,
@@ -507,11 +512,11 @@ function renderHome() {
       h("p", { class: "hero-sub" }, "A game of water, burrows and borrowed hands, for 2 to 5 players"),
       STORY.map((t) => h("p", { class: "story" }, t)),
       versionBadge()),
-    data.altSixAnimals?.length ? h("p", { class: "card-set" }, h("label", { class: "row" }, h("span", { class: "muted" }, "Animals at the fair"),
+    h("p", { class: "card-set" }, h("label", { class: "row" }, h("span", { class: "muted" }, "Animals at the fair"),
       h("select", { onchange: (e) => store.set("canals.cardSet", e.target.value) },
         Object.entries(CARD_SETS).map(([v, x]) => h("option", { value: v, selected: (store.get("canals.cardSet") || "v2") === v || null }, x.name)))),
       h("label", { class: "row", title: "Everyone chooses a card and how many to discard at the same time; then the lowest dial acts first." },
-        h("input", { type: "checkbox", checked: store.get("canals.commit") === "dial" || null, onchange: (e) => store.set("canals.commit", e.target.checked ? "dial" : "off") }), "Everyone chooses at once, with a dial (test)")) : null,
+        h("input", { type: "checkbox", checked: store.get("canals.commit") === "dial" || null, onchange: (e) => store.set("canals.commit", e.target.checked ? "dial" : "off") }), "Everyone chooses at once, with a dial (test)")),
     h("div", { class: "doors" },
       saved && !saved.over ? h("section", { class: "door resume" }, h("h2", {}, "Carry on"),
         h("p", {}, `Your game in round ${saved.round}, with ${saved.players.map((pl) => pl.name).join(", ")}.`),
@@ -1163,7 +1168,7 @@ function renderGame(newTurn = false) {
     const ok = canBuy && E.canBuy(state, slot, top).ok;
     const cost = canBuy ? E.buyCost(state, uid) + (top ? topExtra : 0) : d.cost;
     return cardView(d, { key: `c${uid}`, cls: ok ? "clickable buyable" : canBuy ? "dim" : "",
-      badge: canBuy ? `pay ${cost}` : (i === 0 && leavesNext(offset === 0 ? "coastal" : "inland") ? "leaves next" : null),
+      badge: canBuy ? `pay ${cost}${d.pearls ? ` + ${d.pearls} pearl${d.pearls === 1 ? "" : "s"}` : ""}` : (i === 0 && leavesNext(offset === 0 ? "coastal" : "inland") ? "leaves next" : null),
       onclick: ok ? () => { buyTop = false; act({ type: "buy", slot, ...(top ? { top: true } : {}) }); } : null });
   }), cards.length ? null : h("div", { class: "card empty" }, "—"));
   const markets = h("div", { class: "market" },
@@ -1502,6 +1507,7 @@ function myPanel(me, vi) {
       icon(ROLE_ICON[l.mult]), h("span", {}, CURRENTS[l.mult].name),
       h("span", { class: "muted" }, ` ×${l.m} · ${l.s} ${CURRENTS[l.mult].what}`),
       h("b", {}, ` ${l.total}`),
+      sc.placed?.some((x) => x.as === l.mult) ? h("small", { class: "muted", title: "Cards of two colours, counted where they score you most now" }, ` · with ${sc.placed.filter((x) => x.as === l.mult).map((x) => displayName(E.def(state, x.uid))).join(", ")}`) : null,
       next ? h("small", { class: "muted" }, ` (×${next.m} at ${next.at} card${next.at === 1 ? "" : "s"})`) : null);
   }));
   const extra = h("details", { class: "my-score", open: store.get("canals.myScore") !== false || null, ontoggle: (e) => store.set("canals.myScore", e.target.open) },
@@ -1626,7 +1632,7 @@ function commitControls(hand, me, vi, acting) {
   if (sel.play === null || !p.hand.includes(sel.play)) { sel.play = null; return h("div", { class: "controls" }, h("p", {}, "Choose the card you will play this round. Nobody sees it until everyone has chosen.")); }
   const d = E.def(state, sel.play), pair = d.boostCost.kind === "pair", max = p.hand.length - 1;
   if (sel.dial === undefined || (pair && sel.dial !== "paw") || (sel.dial !== "paw" && sel.dial > max)) sel.dial = 0;
-  const pays = (n) => n === 0 || (d.boostCost.kind === "colour" ? n === 1 && p.hand.some((u) => u !== sel.play && E.def(state, u).role === d.boostCost.role) : legalDiscardCount(d, n));
+  const pays = (n) => n === 0 || (d.boostCost.kind === "colour" ? n === 1 && p.hand.some((u) => u !== sel.play && hasColour(E.def(state, u), d.boostCost.role)) : legalDiscardCount(d, n));
   const stop = (v, label, title) => h("button", { class: `dial-stop${sel.dial === v ? " on" : ""}`, role: "radio", "aria-checked": sel.dial === v ? "true" : "false", title, onclick: () => { sel.dial = v; renderGame(); } }, label);
   return h("div", { class: "controls" },
     h("div", { class: "dial", role: "radiogroup", "aria-label": "How many cards you will discard" },

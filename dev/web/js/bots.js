@@ -15,6 +15,7 @@
 
 import * as E from "./engine.js";
 import { makeRng, tokenValue } from "./agents.js";
+import { hasColour } from "./notation.js";
 
 // Weights for banked resources when a rollout stops short of the end, in VP.
 const MONEY_VP = 0.3;
@@ -249,7 +250,7 @@ function boostOptions(s, uid, rest) {
   if (bc.kind === "none" || !d.boost.length) return [0];
   if (bc.kind === "threshold") return rest.length >= bc.n ? [0, bc.n] : [0];
   if (bc.kind === "scalar") return [0, ...rest.map((_, i) => i + 1)];
-  if (bc.kind === "colour") return rest.some((u) => E.def(s, u).role === bc.role) ? [0, bc.role] : [0];
+  if (bc.kind === "colour") return rest.some((u) => hasColour(E.def(s, u), bc.role)) ? [0, bc.role] : [0];
   return [0];
 }
 
@@ -270,7 +271,7 @@ export function legalMoves(s) {
     const d = E.def(s, uid), others = hand.filter((u) => u !== uid);
     for (const b of E.boardBoosts(s, s.current, d)) {
       const x = E.BOARD_BOOSTS[b];
-      if (others.some((u) => !x.need || E.def(s, u).role === x.need)) moves.push({ uid, opt: `board:${b}` });
+      if (others.some((u) => !x.need || hasColour(E.def(s, u), x.need))) moves.push({ uid, opt: `board:${b}` });
     }
   }
   return moves;
@@ -328,9 +329,9 @@ export class SearchBot {
 
   cardValue(st, uid, weight = E.cardWeights(st)) {
     const d = E.def(st, uid);
-    const want = this.owns ? this.owns[d.role] : appetite(this.s, d.role);
+    const want = Math.max(...[d.role, ...(d.also || [])].map((r) => (this.owns ? this.owns[r] : appetite(this.s, r)) || 0));
     let v = d.vp * 0.6 + want * (1 + weight(d));
-    if (d.role === "earn") v -= 0.8 * this.s.thin;   // yellow scores nothing: tempo only
+    if (d.role === "earn" && !d.also) v -= 0.8 * this.s.thin;   // yellow scores nothing: tempo only
     return v;
   }
 
@@ -341,7 +342,7 @@ export class SearchBot {
       return E.currentPlayer(st).hand.filter((u) => u !== played && E.def(st, u).boostCost.kind !== "pair")
         .map((u) => [u, this.prior(st, { uid: u, opt: 0 })]).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([u]) => u);
     }
-    const pool = E.currentPlayer(st).hand.filter((u) => u !== played && (typeof opt !== "string" || E.def(st, u).role === opt));
+    const pool = E.currentPlayer(st).hand.filter((u) => u !== played && (typeof opt !== "string" || hasColour(E.def(st, u), opt)));
     pool.sort((a, b) => this.cardValue(st, a, weight) - this.cardValue(st, b, weight));
     return pool.slice(0, typeof opt === "string" ? 1 : opt);
   }
@@ -471,8 +472,8 @@ export class SearchBot {
     let best = null, bestV = -1e9;
     E.marketCards(st).forEach((uid, slot) => {
       const d = E.def(st, uid), cost = E.buyCost(st, uid);
-      if (cost > p.money) return;
-      let v = this.cardValue(st, uid, weight) + d.vp * 0.8 - cost * (0.5 + this.s.hoard);
+      if (cost > p.money || E.pearlPrice(st, uid) > (p.pearls || 0)) return;
+      let v = this.cardValue(st, uid, weight) + d.vp * 0.8 - cost * (0.5 + this.s.hoard) - PEARL_VP * E.pearlPrice(st, uid);
       v += this.rng() * 0.4;
       if (v > bestV) { best = slot; bestV = v; }
     });
@@ -495,7 +496,7 @@ export class SearchBot {
       for (const uid of src === "hand" ? p.hand : p.discard) {
         if (uid === st.turn.played || !E.canTrash(st, uid, src).ok) continue;
         let v = this.cardValue(st, uid, weight);
-        if (E.def(st, uid).role === "earn") v -= 2 * this.s.thin;   // the designed late-game cleanup
+        if (E.def(st, uid).role === "earn" && !E.def(st, uid).also) v -= 2 * this.s.thin;   // the designed late-game cleanup
         if (v < bestV) { best = [uid, src]; bestV = v; }
       }
     }
@@ -522,7 +523,7 @@ export class SearchBot {
   /** Discards for a board boost: the least wanted cards that pay it (Larder: every card worth little). */
   boardDiscards(st, uid, b) {
     const x = E.BOARD_BOOSTS[b], hand = E.currentPlayer(st).hand.filter((u) => u !== uid);
-    const fit = hand.filter((u) => !x.need || E.def(st, u).role === x.need)
+    const fit = hand.filter((u) => !x.need || hasColour(E.def(st, u), x.need))
       .map((u) => [u, this.cardValue(st, u)]).sort((a, c) => a[1] - c[1]);
     if (!x.n) { const low = fit.filter(([, v]) => v < 1.2).map(([u]) => u); return low.length ? low : fit.slice(0, 1).map(([u]) => u); }
     return fit.slice(0, x.n).map(([u]) => u);

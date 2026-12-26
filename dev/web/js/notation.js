@@ -106,6 +106,11 @@ export function cardDef(row) {
   const abilities = (row.ability || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (abilities.length) def.abilities = abilities;
   for (const a of abilities) if (!ABILITIES[a]) errors.push(`unknown ability '${a}'`);
+  // Other colours it may count as (a card of two colours), and a price in pearls on top of the shells.
+  const also = (row.also || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (also.length) def.also = also;
+  for (const a of also) if (!ROLES[a] || a === role) errors.push(`'${a}' is no second colour for a ${role} card`);
+  if (Number(row.pearls) > 0) def.pearls = Number(row.pearls);
   if (!["", "coastal", "inland", "any"].includes(def.digAnywhere)) {
     errors.push(`dig_anywhere '${row.dig_anywhere}' must be coastal, inland, any or blank`);
   }
@@ -124,13 +129,16 @@ export function boostMultiplier(def, discards) {
   return 0;
 }
 
+/** Whether a card is of this colour: a card of two colours is either. */
+export const hasColour = (d, role) => d.role === role || !!d.also?.includes(role);
+
 /** Whether these discards (card defs) legally pay the card's boost. */
 export function legalDiscards(def, discardDefs) {
   const n = discardDefs.length;
   if (n === 0) return true;
   const bc = def.boostCost;
   if (bc.kind === "threshold") return n === bc.n;
-  if (bc.kind === "colour") return n === 1 && discardDefs[0].role === bc.role;
+  if (bc.kind === "colour") return n === 1 && hasColour(discardDefs[0], bc.role);
   if (bc.kind === "pair") return n <= bc.n && discardDefs.every((x) => x.boostCost.kind !== "pair");
   return bc.kind === "scalar";
 }

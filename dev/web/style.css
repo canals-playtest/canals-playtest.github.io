@@ -623,3 +623,8 @@ svg.board { touch-action: pan-y; }
   .dial-strip.fresh .dial-seat .pill, .dial-strip.fresh .dial-face { animation: turn-up .35s ease-out; }
   @keyframes turn-up { from { transform: rotateY(90deg); } to { transform: none; } }
 }
+
+/* Two colours and pearl prices (test card sets) */
+.card-pearls { display: inline-flex; margin-left: auto; }
+.card-pearls + .card-cost { margin-left: .15rem; }
+.card-pearls svg.icon { width: 1.05em; height: 1.05em; margin-left: -.2em; background: #fbf5e6; border-radius: 50%; color: #3a2a1c; }

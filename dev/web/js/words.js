@@ -89,6 +89,12 @@ export function boostCostWords(d) {
   return `Discard ${plural(bc.n, "card")}`;
 }
 
+/** "Counts as Dig or Build": a card of two colours. An Earn card scores nothing as itself, so only its others matter at the end. */
+export function coloursWords(d) {
+  const all = [d.role, ...(d.also || [])].map((r) => ROLE_WORD[r]);
+  return `Counts as ${all.slice(0, -1).join(", ")} or ${all.at(-1)}`;
+}
+
 /** What a card may do that no code says, as sentences. */
 export const abilityWords = (d) => (d.abilities || []).map((a) => ABILITIES[a]).filter(Boolean);
 
@@ -125,6 +131,7 @@ const ANIMAL = {
   Marmot: "🦫", "Mole Cricket": "🦗", "Wood Ant": "🐜", Weaver: "🐦", Rook: "🐦", Chipmunk: "🐿",
   Hedgehog: "🦔", "Golden Eagle": "🦅", Elk: "🦌", Lynx: "🐈",
   Hare: "🐇", Mayfly: "🦟", Goat: "🐐", "Carpenter Bee": "🐝", "Roe Deer": "🦌", Swift: "🐦",
+  Bumblebee: "🐝", "Black Rat": "🐀", Nuthatch: "🐦", Stoat: "🦡",
 };
 export const animalGlyph = (name) => ANIMAL[name] || null;
 

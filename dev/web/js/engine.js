@@ -8,7 +8,7 @@
 //
 // The state is plain JSON (RNG included), so undo and autosave are JSON copies.
 
-import { cardDef, resolveEffects, legalDiscards, parseEffects, displayName, ROLES } from "./notation.js";
+import { cardDef, resolveEffects, legalDiscards, parseEffects, displayName, hasColour, ROLES } from "./notation.js";
 import SHARED from "../../rules/defaults.json" with { type: "json" };
 
 // Every rule value lives in rules/defaults.json, shared with sim/rules.py.
@@ -566,7 +566,7 @@ export function scaledMarket(defs, deckSizes, players) {
     while (total > target) {
       const cuttable = designs.filter((d) => market[d.id] > 1);
       if (!cuttable.length) break;
-      const earn = cuttable.filter((d) => d.role === "earn");
+      const earn = cuttable.filter((d) => d.role === "earn" && !d.also);
       const from = earn.length ? earn : cuttable;
       const d = from.reduce((a, b) => (market[b.id] > market[a.id] ? b : a));
       market[d.id]--; total--;
@@ -932,7 +932,7 @@ export function boardBoostLegal(state, b, uids) { return !!BOARD_BOOSTS[b] && bo
 function boardBoostOk(state, b, discards) {
   const x = BOARD_BOOSTS[b];
   if (x.n ? discards.length !== x.n : !discards.length) return false;
-  return !x.need || discards.every((dd) => dd.role === x.need);
+  return !x.need || discards.every((dd) => hasColour(dd, x.need));
 }
 
 /** Play a card from hand, discarding `discardUids` to boost it (or a board boost: `board`, a technology id). */
@@ -1759,6 +1759,9 @@ export function buyCost(state, uid) {
   return Math.max(0, d.cost - (state.turn?.pool?.buyDiscount || 0) - guild);
 }
 
+/** Pearls a card costs besides its shells; no discount touches them. */
+export const pearlPrice = (state, uid) => def(state, uid).pearls || 0;
+
 /** What putting a bought card on top of the draw pile adds (rule buyOnTopCost), or null if not allowed. */
 export function topCost(state) {
   const c = state.config.buyOnTopCost;
@@ -1773,6 +1776,7 @@ export function canBuy(state, slot, top = false) {
   if (!uid) return fail("empty slot");
   if (t.phase !== "resolve" || (t.pool.buy || 0) < 1) return fail("no buy available");
   if (top && topCost(state) === null) return fail("bought cards go to the discard pile");
+  if ((p.pearls || 0) < pearlPrice(state, uid)) return fail(`needs ${pearlPrice(state, uid)} pearl${pearlPrice(state, uid) === 1 ? "" : "s"}`);
   if (p.money < buyCost(state, uid) + (top ? topCost(state) : 0)) return fail("not enough money");
   return OK;
 }
@@ -1788,6 +1792,8 @@ export function buy(state, slot, top = false) {
   const cost = buyCost(state, uid) + extra;
   t.pool.buy--;
   p.money -= cost; p.stats.spent += cost; p.stats.buys++;
+  const pearls = d.pearls || 0;
+  if (pearls) { p.pearls -= pearls; p.stats.pearlsSpent = (p.stats.pearlsSpent || 0) + pearls; }
   const toHand = !!t.abilities?.includes("tohand");   // card ability: it comes to your hand
   if (top) { p.draw.push(uid); p.stats.onTop = (p.stats.onTop || 0) + 1; } else (toHand ? p.hand : p.discard).push(uid);
   if (slot < m.display.length) { m.display.splice(slot, 1); m.bought.coastal = true; }
@@ -1796,7 +1802,7 @@ export function buy(state, slot, top = false) {
   restock(state);
   checkTides(state);
   t.actions.push({ type: "buy", card: d.id, cost, ...(top ? { top: true } : {}) });
-  log(state, `${p.name} buys ${displayName(d)} for ${cost}${top ? `, onto their draw pile (+${extra})` : toHand ? ", to their hand" : ""}.`);
+  log(state, `${p.name} buys ${displayName(d)} for ${cost}${pearls ? ` and ${pearls} pearl${pearls === 1 ? "" : "s"}` : ""}${top ? `, onto their draw pile (+${extra})` : toHand ? ", to their hand" : ""}.`);
   return OK;
 }
 
@@ -2095,7 +2101,7 @@ export function cardWeights(state) {
 }
 
 /** What keeping a card is worth to a computer player, near its price; half for one that is played only once. */
-export const keepWorth = (d) => (d.abilities?.includes("oneday") ? 0.5 : 1) * (d.cost || 0);
+export const keepWorth = (d) => (d.abilities?.includes("oneday") ? 0.5 : 1) * ((d.cost || 0) + 2 * (d.pearls || 0));
 
 export function ownedCards(p) { return [...p.draw, ...p.hand, ...p.discard, ...p.play]; }
 
@@ -2190,7 +2196,13 @@ export function score(state, pi) {
   const counts = Object.fromEntries(Object.keys(ROLES).map((r) => [r, 0]));
   let deckScore = 0;
   const weight = cardWeights(state);
-  for (const uid of ownedCards(p)) { const d = def(state, uid); counts[d.role] += weight(d); deckScore += d.vp; }
+  const either = [];   // cards of two colours: each goes under the one that serves best
+  for (const uid of ownedCards(p)) {
+    const d = def(state, uid), colours = d.also ? [d.role, ...d.also].filter((r) => r !== "earn") : null;
+    if (colours?.length > 1) either.push({ uid, colours, w: weight(d) });
+    else counts[colours?.[0] || d.role] += weight(d);   // yellow has no current: an Earn card's other colour is always the better
+    deckScore += d.vp;
+  }
   const caps = state.capstones ? capstonesOf(state, pi) : [];
   if (caps.includes("Barges")) counts.buy += 2;
   if (caps.includes("Market")) counts.build += 2;
@@ -2204,6 +2216,7 @@ export function score(state, pi) {
     ? { score: "Crossings", s: state.crossings.reduce((a, c) => a + c.edges.filter((ek) => state.dug[ek] === pi).length, 0) }
     : { score: "Reach", s: reachPoints(state, pi) + capReach(state, pi, caps) };
 
+  const placed = either.length ? placeEither(cfg, either, counts, { dig: buildingScore, build: deckScore, buy: network.s, special: p.keys * cfg.vpPerKey }) : null;
   const lanes = [
     { mult: "dig", m: m("dig"), score: "Buildings", s: buildingScore },
     { mult: "build", m: m("build"), score: "Deck VP", s: deckScore },
@@ -2220,7 +2233,27 @@ export function score(state, pi) {
     }
     counts[best.mult] += 2; best.m = multiplier(cfg, counts[best.mult]); best.total = best.m * best.s; best.treasurer = true;
   }
-  return { counts, lanes, total: lanes.reduce((a, l) => a + l.total, 0), money: p.money };
+  return { counts, lanes, total: lanes.reduce((a, l) => a + l.total, 0), money: p.money, ...(placed ? { placed } : {}) };
+}
+
+/**
+ * Put each card of two colours under the colour that makes the most points,
+ * adding to `counts`: every way of placing them, up to a dozen thousand (a
+ * hoard of them is placed one at a time). Ties go to the first colour that
+ * brings the next step nearer. Returns [{ uid, as }].
+ */
+function placeEither(cfg, cards, counts, worth) {
+  const total = () => { let t = 0; for (const r in worth) t += multiplier(cfg, counts[r]) * worth[r] + 0.001 * smoothMultiplier(cfg, counts[r]) * worth[r]; return t; };
+  const as = Array(cards.length).fill(null);
+  let best = null, bestT = -Infinity;
+  const go = (k, to) => {
+    if (k === to) { const t = total(); if (t > bestT) { bestT = t; best = as.slice(); } return; }
+    for (const c of cards[k].colours) { as[k] = c; counts[c] += cards[k].w; go(k + 1, to); counts[c] -= cards[k].w; }
+  };
+  if (cards.reduce((a, c) => a * c.colours.length, 1) <= 12000) go(0, cards.length);
+  else for (let k = 0; k < cards.length; k++) { best = null; bestT = -Infinity; go(k, k + 1); as[k] = best[k]; counts[as[k]] += cards[k].w; if (k + 1 === cards.length) for (let q = 0; q <= k; q++) counts[as[q]] -= cards[q].w; }
+  cards.forEach((c, k) => { counts[best[k]] += c.w; });
+  return cards.map((c, k) => ({ uid: c.uid, as: best[k] }));
 }
 
 export function ranking(state) {
