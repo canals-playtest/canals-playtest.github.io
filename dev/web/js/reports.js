@@ -56,6 +56,8 @@ export async function submitReport(rep) {
   const q = read(QUEUE, []).filter((x) => x.id !== rep.id);
   q.push({ id: rep.id, rep });
   write(QUEUE, q.slice(-MAX_QUEUED));
+  // A flush already under way took its list before this one was queued.
+  if (flushing) await flushing.catch(() => {});
   return flushReports();
 }
 
@@ -75,7 +77,9 @@ export function flushReports() {
         write(LAST, { at: Date.now(), ok: res.ok, status: res.status, error: res.ok ? null : `${res.status} ${why}`.trim() });
         if (!res.ok && res.status !== 400 && res.status !== 413) continue;   // keep it and retry later
         // Sent, or refused for good (malformed or too large): either way it leaves the queue.
-        q = q.filter((x) => x.id !== item.id);
+        // Only this very one: the same game may have been queued again meanwhile, with its answers.
+        const same = JSON.stringify(item);
+        q = read(QUEUE, []).filter((x) => JSON.stringify(x) !== same);
         write(QUEUE, q);
         if (res.ok) sent++;
       } catch (err) {
@@ -83,7 +87,7 @@ export function flushReports() {
         write(LAST, { at: Date.now(), ok: false, status: 0, error: `couldn't reach the report service (${err.message || err}); offline, or ALLOWED_ORIGINS doesn't match this site` });
       }
     }
-    return { sent, queued: q.length };
+    return { sent, queued: read(QUEUE, []).length };
   })().finally(() => { flushing = null; });
   return flushing;
 }

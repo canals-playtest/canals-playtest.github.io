@@ -256,10 +256,14 @@ export function bestSeat(s) {
   return E.seatChoices(s).reduce((a, id) => (a === null || worth(id) > worth(a) ? id : a), null);
 }
 
-/** The free card worth most: the dearest. */
+/** The free card worth most: its price and what it brings; one that leaves the game is worth only what it brings. */
 export function bestGift(s) {
-  let best = null, cost = -1;
-  E.marketCards(s).forEach((u, i) => { if (E.canTakeGift(s, i).ok && E.def(s, u).cost > cost) { best = i; cost = E.def(s, u).cost; } });
+  let best = null, most = -1;
+  E.marketCards(s).forEach((u, i) => {
+    if (!E.canTakeGift(s, i).ok) return;
+    const d = E.def(s, u), v = (d.abilities?.includes("fleeting") ? 0 : d.cost) + hireExtras(s, d, E.currentPlayer(s).money);
+    if (v > most) { best = i; most = v; }
+  });
   return best;
 }
 

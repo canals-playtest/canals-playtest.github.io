@@ -52,7 +52,7 @@ export function parseEffects(text, errors = []) {
       const kind = (m[1] === "+" ? PLUS : MINUS)[m[3]];
       if (kind) { out.push({ kind, n: Number(m[2]), perDiscard: !!m[4] }); continue; }
     }
-    // "Gift/Swarm4": a Swarm card costing 4 or less comes free from the market.
+    // "Gift/Swarm5": a Swarm card costing 5 or less comes free from the market.
     m = t.match(/^Gift\/([A-Z][a-z]+)(\d+)$/);
     if (m && KINDS[m[1].toLowerCase()]) { out.push({ kind: "gift", n: 1, perDiscard: false, gift: m[1].toLowerCase(), max: Number(m[2]) }); continue; }
     // "+1B/Swarm": for each Swarm card discarded. "+1C/2Flock": for every two Flock cards.
