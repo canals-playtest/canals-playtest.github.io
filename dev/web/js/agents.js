@@ -4,6 +4,9 @@
 //
 //   random — plays a random card, random legal discards, random legal actions.
 //            A floor: anything a card set does well here, it does without skill.
+//            Under the rule commit "dial" both commit first and keep to it; greedy
+//            chooses as if it were its turn, and does not guess at the others
+//            (web/js/dials.js has a bot that does).
 //   greedy — one-turn lookahead: tries each card and boost option, takes actions
 //            by simple priorities, keeps the best-scoring result. Digs toward
 //            whatever the network can open that is worth most to it: Reach,
@@ -50,6 +53,14 @@ export function boostChoices(s, uid, rest) {
   if (bc.kind === "threshold" && rest.length >= bc.n) out.push(cheapest.slice(0, bc.n));
   if (bc.kind === "scalar") for (let n = 1; n <= rest.length; n++) out.push(cheapest.slice(0, n));
   if (bc.kind === "colour") { const c = cheapest.find((u) => E.def(s, u).role === bc.role); if (c) out.push([c]); }
+  if (bc.kind === "pair") {          // two other cards at once: every pair of designs, or the one there is
+    const seen = new Set();
+    for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
+      const k = [s.cards[rest[i]], s.cards[rest[j]]].sort().join("|");
+      if (!seen.has(k)) { seen.add(k); out.push([rest[i], rest[j]]); }
+    }
+    if (rest.length === 1) out.push([rest[0]]);
+  }
   return out.filter((ds) => legalDiscards(d, ds.map((u) => E.def(s, u))));
 }
 
@@ -61,11 +72,22 @@ export function randomTurn(s, rnd) {
   const pick = (a) => a[Math.floor(rnd() * a.length)];
   if (s.turn?.phase === "harbour") return E.chooseHarbour(s, pick(E.draftChoices(s)));
   if (s.turn?.phase === "startTech") return E.chooseStartTech(s, pick(E.startTechChoices(s)));
-  const p = E.currentPlayer(s);
+  if (s.turn?.phase === "commit") {
+    const hand = E.currentPlayer(s).hand, uid = pick(hand);
+    if (rnd() < 0.05 && E.canCommit(s, { uid, paw: true }).ok) return E.commit(s, { uid, paw: true });
+    return E.commit(s, { uid, n: E.def(s, uid).boostCost.kind === "pair" ? 0 : Math.floor(rnd() * hand.length) });
+  }
+  const p = E.currentPlayer(s), held = E.heldTo(s);
   if (!p.hand.length) return E.pass(s);
-  if (rnd() < 0.05 && E.canForage(s, "hand").ok) return E.forage(s, rnd() < 0.5 ? "hand" : pick(p.hand));
-  const uid = pick(p.hand);
-  E.playCard(s, uid, pick(boostChoices(s, uid, p.hand.filter((u) => u !== uid))));
+  if (held?.paw) return E.forage(s, held.uid);
+  if (held) {
+    if (rnd() < 0.2) E.turnDial(s, rnd() < 0.5 ? 1 : -1);
+    E.playCard(s, held.uid, pick(heldChoices(s, held.uid, p.hand.filter((u) => u !== held.uid), E.heldTo(s).n)));
+  } else if (rnd() < 0.05 && E.canForage(s, "hand").ok) return E.forage(s, rnd() < 0.5 ? "hand" : pick(p.hand));
+  else {
+    const uid = pick(p.hand);
+    E.playCard(s, uid, pick(boostChoices(s, uid, p.hand.filter((u) => u !== uid))));
+  }
   for (let guard = 0; guard < 20; guard++) {
     const opts = [];
     for (const ek of Object.keys(s.board.edges)) if (E.canDig(s, ek).ok) opts.push(() => E.dig(s, ek));
@@ -236,7 +258,7 @@ function greedyActions(s, intent = null, fast = false) {
       E.marketCards(s).forEach((uid, i) => {
         if (!E.canBuy(s, i).ok) return;
         const d = E.def(s, uid);
-        const liked = intent?.buyRole?.[d.role] || 0;
+        const liked = (intent?.buyRole?.[d.role] || 0) + (intent?.buyCard?.[s.cards[uid]] || 0);
         if (keep && !liked && p.money - E.buyCost(s, uid) < keep) return;
         const thins = intent?.buyTrash && [...(d.base || []), ...(d.boost || [])].some((e) => String(e.kind).startsWith("trash")) ? intent.buyTrash : 0;
         const learned = intent?.cardWorth ? intent.cardWorth(uid) : 0;   // what a learning bot has found this animal worth
@@ -273,7 +295,7 @@ export function value(s, pi, intent = null) {
   const score = E.score(s, pi), exp = expectedCounts(s, pi, score.counts);
   const sc = score.lanes.reduce((a, l) => a + (exp[l.mult] ?? l.m) * l.s, 0);
   // Cards bought are future turns: value them near their price, less near the end.
-  const deck = E.ownedCards(p).reduce((a, u) => a + E.def(s, u).cost, 0) * (left > 8 ? 1.0 : 0.3);
+  const deck = E.ownedCards(p).reduce((a, u) => a + E.keepWorth(E.def(s, u)), 0) * (left > 8 ? 1.0 : 0.3);
   // Income only pays when an Earn card is played, so it's worth less than cash.
   const incomeWorth = s.config.incomeMode === "earn" ? 0.25 : 0.5;
   const owned = Object.values(s.dug).filter((o) => o === pi).length;
@@ -309,14 +331,55 @@ export function expectedCounts(s, pi, counts = E.score(s, pi).counts) {
 export function greedyTurn(s, rnd = null, intent = null, opts = null) {
   if (s.turn?.phase === "harbour") return E.chooseHarbour(s, E.bestHarbour(s));
   if (s.turn?.phase === "startTech") return E.chooseStartTech(s, E.bestStartTech(s, E.rngFn(s)));
+  if (s.turn?.phase === "commit") return E.commit(s, asCommitment(s, bestPlay(E.asIfTurn(s, s.current), intent, opts)));
   const p = E.currentPlayer(s);
   if (!p.hand.length) return E.pass(s);
+  let best = bestPlay(s, intent, opts);
+  // Second thoughts (rule commit): a pearl turns the dial by one, if that is worth more than the pearl.
+  if (E.heldTo(s) && (p.pearls || 0) > 0) {
+    for (const by of [1, -1]) {
+      const c = E.cloneState(s);
+      if (!E.turnDial(c, by).ok) continue;
+      const b = bestPlay(c, intent, opts);
+      if (b.v > best.v + 0.5) best = { ...b, by };
+    }
+    if (best.by) E.turnDial(s, best.by);
+  }
+  if (best.forage !== undefined) return E.forage(s, best.forage);
+  E.playCard(s, best.uid, best.disc);
+  greedyActions(s, intent, !!opts?.fast);
+  return E.endTurn(s);
+}
+
+/** A play as a commitment: its card, and how many it discards (none for a card that plays two others). */
+export function asCommitment(s, play) {
+  if (play.forage !== undefined) return { uid: play.forage === "hand" ? E.currentPlayer(s).hand[0] : play.forage, paw: true };
+  return { uid: play.uid, n: E.def(s, play.uid).boostCost.kind === "pair" ? 0 : play.disc.length };
+}
+
+/** The discards a player held to a dial may choose between: exactly that many, paying the boost where they can. */
+function heldChoices(s, uid, rest, n) {
+  const d = E.def(s, uid);
+  if (d.boostCost.kind === "pair") return boostChoices(s, uid, rest);
+  const paying = boostChoices(s, uid, rest).filter((ds) => ds.length === n);
+  if (paying.length) return paying;
+  return [[...rest].sort((a, b) => E.def(s, a).cost - E.def(s, b).cost).slice(0, n)];
+}
+
+/**
+ * The greedy choice for the player on turn: { uid, disc, v } or { forage, v },
+ * within what they committed to (rule commit), if they did.
+ */
+export function bestPlay(s, intent = null, opts = null) {
+  const p = E.currentPlayer(s), held = E.heldTo(s);
   const me = s.current, fast = !!opts?.fast;
   const base = fast ? null : JSON.stringify({ ...s, log: [], history: [] });
   const copy = () => (fast ? E.cloneState(s) : JSON.parse(base));
   let best = null, bestVal = -Infinity;
   for (const uid of p.hand) {
-    for (const disc of boostChoices(s, uid, p.hand.filter((u) => u !== uid))) {
+    if (held && (held.paw || uid !== held.uid)) continue;
+    const rest = p.hand.filter((u) => u !== uid);
+    for (const disc of held ? heldChoices(s, uid, rest, held.n) : boostChoices(s, uid, rest)) {
       const c = copy();
       if (!E.playCard(c, uid, disc).ok) continue;
       greedyActions(c, intent, fast);
@@ -328,25 +391,21 @@ export function greedyTurn(s, rnd = null, intent = null, opts = null) {
         : c.config.pearlEarning === "track" ? 1.2 * mine.hand.length / E.pearlNeed(c, mine)
         : !disc.length && (mine.pearls || 0) < c.config.pearlCap ? 1.2 : 0;
       const v = value(c, me, intent) - 0.4 * disc.length + pearl;
-      if (v > bestVal) { bestVal = v; best = [uid, disc]; }
+      if (v > bestVal) { bestVal = v; best = { uid, disc, v }; }
     }
   }
   // Forage (brainstorm-stage-3.md 6.3): one card face down, or the whole hand.
   // Only as a lifeline: one turn ahead, money looks better than what an action
   // builds, so greedy forages only when its best play gains nothing on standing still.
-  let foraged = null;
-  if (bestVal > value(copy(), me, intent) + 0.5) bestVal = Infinity;
-  for (const uid of [...new Set(p.hand.map((u) => s.cards[u]))].map((id) => p.hand.find((u) => s.cards[u] === id)).concat(["hand"])) {
+  if (bestVal > value(copy(), me, intent) + 0.5) return best;
+  for (const uid of [...new Set(p.hand.map((u) => s.cards[u]))].map((id) => p.hand.find((u) => s.cards[u] === id)).concat(["hand"]).concat(held ? [held.uid] : [])) {
     if (!E.canForage(s, uid).ok) continue;
     const c = copy();
     E.forage(c, uid);
     const v = value(c, me, intent);
-    if (v > bestVal) { bestVal = v; foraged = uid; }
+    if (v > bestVal) { bestVal = v; best = { forage: uid, v }; }
   }
-  if (foraged !== null) return E.forage(s, foraged);
-  E.playCard(s, ...best);
-  greedyActions(s, intent, fast);
-  return E.endTurn(s);
+  return best;
 }
 
 export const AGENTS = { random: randomTurn, greedy: greedyTurn };

@@ -2,14 +2,16 @@
 // computer opponents, end-of-game report.
 import { parseCSV } from "./csv.js";
 import * as E from "./engine.js";
-import { cardDef, ROLES, displayName, legalDiscardCount, resolveEffects } from "./notation.js";
+import { cardDef, ROLES, displayName, legalDiscardCount, legalDiscards, resolveEffects } from "./notation.js";
 import { renderBoard, renderTechBoard } from "./board.js";
-import { AGENTS, makeRng, setLanePrior, LANE_ROLES } from "./agents.js";
+import { AGENTS, makeRng, setLanePrior, LANE_ROLES, bestPlay, asCommitment } from "./agents.js";
 import { makePlanner, setValueFit } from "./planner.js";
 import { installSprites, icon, crest, ROLE_ICON, hasSymbol } from "./sprites.js";
 import { showRules } from "./rules.js";
 import { applyCommand } from "./commands.js";
-import { W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
+import { applyCardSet, CARD_SETS } from "./cardsets.js";
+import { commitmentOf } from "./dials.js";
+import { abilityWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
 import { hostTable, joinTable, makeCode, cleanCode, shareLink } from "./net.js";
 import { submitReport, flushReports, sharing, setSharing, reportingAvailable, siteVersion, siteInfo, reportStatus } from "./reports.js";
 
@@ -31,6 +33,7 @@ const SOURCES = {
   classicHexes: [repo("board/alternatives/hexes-classic-9x6.csv")],
   stage1Hexes: [repo("board/alternatives/hexes-stage1.csv")],
   altMarket: [repo("cards/alternatives/market-sample.csv")],
+  altSixAnimals: [repo(CARD_SETS["six-animals"].file)],
   notation: [repo("cards/notation.csv")],
 };
 
@@ -173,18 +176,19 @@ function setData(d) {
 
 // Bumped when a default changes, so a setup saved in this browser earlier
 // picks up the new value instead of silently keeping the old one.
-const SETUP_VERSION = 14;
+const SETUP_VERSION = 15;
 // The connection rule became settled (2); building types became the working rule (3);
 // the inland milestone replaced the first-opened-hex unlock (4); the game ends by
 // trigger, with rounds a cap, and the pearl track came in (6).
 const RESET_AT = { 2: ["connectionRequired"], 3: ["buildingTypes"], 4: ["inlandMilestone"], 5: ["milestoneReward"],
   6: ["rounds", "pearlEarning", "pearlCap", "vpPerReach"], 7: ["marketClock"], 8: ["ownHarbours"],
-  14: ["vpPerBuilding", "villageSlots", "keysPerHighland", "firstActPrizes", "endKeysShare", "vpPerKey"] };
+  14: ["vpPerBuilding", "villageSlots", "keysPerHighland", "firstActPrizes", "endKeysShare", "vpPerKey"],
+  15: ["deckSizes"] };
 
 const END_REASON = { market: "the market ran dry", keys: "the waters reached the high springs",
   crossing: "ended by the first crossing", cap: "reached the round cap" };
 
-const SETUP_EXTRAS = { players: ["You", "Greedy AI"], seats: ["human", "greedy"], aiPace: "normal", map: "settled" };
+const SETUP_EXTRAS = { players: ["You", "Greedy AI"], seats: ["human", "greedy"], aiPace: "normal", map: "settled", cardSet: "v2" };
 
 /** One seat per player name. Setups saved before seats existed were all hot-seat. */
 function fixSeats(cfg) {
@@ -193,9 +197,32 @@ function fixSeats(cfg) {
   return cfg;
 }
 
+/** The cards of a setup: the game's own, or with a test set laid over them (cardsets.js). */
+const cardsFor = (cfg) => (cfg?.cardSet === "six-animals" ? applyCardSet(data.cards, data.altSixAnimals) : data.cards);
+
+/** Change the card set of the setup being edited, with that set's own copies. */
+function chooseCardSet(set) {
+  setup = defaultSetup({ ...setup, cardSet: set, startingDeck: {}, market: {} });
+  saveSetup(); renderSetup();
+}
+
+/**
+ * The setup as the engine takes it. The market is dealt by player count (rule
+ * deckSizes), unless copies were changed on the designer's page: then exactly
+ * those copies are used.
+ */
+function gameConfig(cfg) {
+  const out = structuredClone(cfg);
+  const usual = Object.fromEntries(cardsFor(cfg).filter((r) => r.id).map(cardDef).filter((d) => d.deck !== "starting").map((d) => [d.id, d.copies]));
+  const ids = new Set([...Object.keys(usual), ...Object.keys(out.market || {})]);
+  if ([...ids].every((id) => (out.market?.[id] || 0) === (usual[id] || 0))) delete out.market;
+  return out;
+}
+
 function defaultSetup(saved) {
   const cfg = { ...E.DEFAULTS, ...structuredClone(SETUP_EXTRAS), startingDeck: {}, market: {} };
-  for (const row of data.cards) {
+  if (Object.hasOwn(CARD_SETS, saved?.cardSet || "")) cfg.cardSet = saved.cardSet;
+  for (const row of cardsFor(cfg)) {
     if (!row.id) continue;
     const d = cardDef(row);
     if (d.deck === "starting") cfg.startingDeck[d.id] = 1;
@@ -225,14 +252,14 @@ function openRules() {
   let game = state && app.querySelector(".game") ? state : null;
   // A guest waiting in the lobby reads the host's settings, not their own.
   const cfg = net.role === "guest" && net.lobby?.setup ? net.lobby.setup : setup;
-  try { game ||= E.createGame(gameData(cfg), structuredClone(cfg)); } catch { /* fall back below */ }
+  try { game ||= E.createGame(gameData(cfg), gameConfig(cfg)); } catch { /* fall back below */ }
   if (!game) { toast("Can't show the rules for this setup"); return; }
   const counts = {};
   for (const [id, n] of Object.entries(game.config.startingDeck || setup?.startingDeck || {})) {
-    const row = data.cards.find((r) => r.id === id);
+    const row = cardsFor(cfg).find((r) => r.id === id);
     if (row && n) { const d = cardDef(row); counts[d.role] = (counts[d.role] || 0) + n; }
   }
-  const sample = (id) => { const row = data.cards.find((r) => r.id === id); return row ? cardView(cardDef(row), { compact: true }) : null; };
+  const sample = (id) => { const row = cardsFor(cfg).find((r) => r.id === id); return row ? cardView(cardDef(row), { compact: true }) : null; };
   showRules(game, {
     cards: { starter: sample("start-dig-2"), market: sample("c-spc-1") },
     startingDeck: ["dig", "build", "buy", "earn", "special"].map((r) => [r, counts[r] || 0]),
@@ -256,6 +283,9 @@ function chips(text) {
   });
 }
 
+/** Whether the card picked to play is one that plays two others (the Swift). */
+const playsTwo = () => sel.play !== null && E.def(state, sel.play)?.boostCost.kind === "pair";
+
 /** Show the notation codes on cards (a preference kept in this browser). */
 let showCodes = !!store.get("canals.codes");
 
@@ -277,8 +307,9 @@ function cardView(d, opts = {}) {
       showCodes ? h("div", { class: "card-base" }, chips(d.baseText)) : h("div", { class: "card-base" }, baseWords(d)),
       d.digAnywhere ? h("div", { class: "card-where", title: "A land animal: may also dig away from the sea-linked network on this ground. Such a canal stays cut off until someone links it to the sea." },
         WHERE_WORDS[d.digAnywhere]) : null,
+      abilityWords(d).map((t) => h("div", { class: "card-ability" }, t, ".")),
       d.boostCostText ? h("div", { class: "card-boost" }, showCodes
-        ? [chips(d.boostCostText), ": ", chips(d.boostText)]
+        ? [chips(d.boostCostText), ": ", d.boostText ? chips(d.boostText) : boostWords(d)]
         : [h("span", { class: "boost-cost" }, boostCost), " → ", boostWords(d)]) : null,
       d.flavour && !opts.compact ? h("div", { class: "card-flavour" }, d.flavour) : null),
     h("div", { class: "card-foot" }, h("span", {}, showCodes ? d.id : deckWord(d.deck)), d.vp ? h("span", { class: "vp", title: `${d.vp} VP: the Deck current counts it` }, icon("i-vp"), d.vp) : null),
@@ -314,10 +345,10 @@ function renderSetup() {
   if (net.role === "guest") leaveTable(false);
   if (net.role === "host") net.started = false;
   document.title = "Canals";
-  const errors = E.defErrors(data.cards);
+  const errors = E.defErrors(cardsFor(setup));
   let saved = store.get("canals.game");
   if (saved && saved.version !== E.STATE_VERSION) { store.del("canals.game"); saved = null; }
-  const defs = data.cards.filter((r) => r.id).map(cardDef);
+  const defs = cardsFor(setup).filter((r) => r.id).map(cardDef);
   const groups = {};
   for (const d of defs) (groups[d.deck || "other"] ||= []).push(d);
 
@@ -339,12 +370,14 @@ function renderSetup() {
       return [h("b", {}, n), " cards: ", Object.entries(c).map(([r, k]) => h("span", { class: `pill c-${ROLES[r].colour}` }, icon(ROLE_ICON[r]), ` ${k}`))];
     };
     summary.replaceChildren(h("div", {}, "Starting deck (per player): ", tally(setup.startingDeck)),
-      h("div", {}, "Market: ", tally(setup.market)));
+      h("div", {}, "Market: ", tally(setup.market)),
+      h("p", { class: "hint" }, gameConfig(setup).market ? "Copies changed here are dealt exactly as set, at any player count."
+        : `At ${setup.players.length} players some copies are set aside, down to ${String(setup.deckSizes || "").split(",").reduce((a, part) => a + (Number((part.split("=")[1] || "").split("/")[Math.max(0, Math.min(3, setup.players.length - 2))]) || 0), 0)} cards (rule deckSizes). Change a copy below and the market is dealt exactly as set.`));
   }
   renderSummary();
 
   const seatsEl = h("div", {}, playersBlock());
-  refreshSeats = () => seatsEl.replaceChildren(playersBlock());
+  refreshSeats = () => { seatsEl.replaceChildren(playersBlock()); renderSummary(); };
 
   app.replaceChildren(h("div", { class: "setup" },
     h("header", { class: "top" }, h("div", { class: "row wrap" }, brand("Canals"), h("span", { class: "muted" }, "· designer settings"), versionBadge()),
@@ -396,6 +429,11 @@ function renderSetup() {
       h("h3", {}, "Alternatives ", h("span", { class: "muted" }, "— candidates not adopted; see docs/alternatives.md")),
       h("div", { class: "grid" },
         select("Map", "map", [["settled", "The deep map: three bands, grows with the player count"], ["stage1", "Stage 1 (playtest-v1): two bands"], ["classic", "Classic 9×6, 3 harbours"], ["alt-12x11", "12×11 with three far hubs"]]),
+        h("label", { class: "field" }, h("span", {}, "Animals"),
+          h("select", { onchange: (e) => chooseCardSet(e.target.value) },
+            Object.entries(CARD_SETS).map(([v, x]) => h("option", { value: v, selected: (setup.cardSet || "v2") === v || null }, x.name)))),
+        select("Choosing cards", "commit", [["off", "On your turn (as ever)"], ["dial", "All at once, with a dial (test)"]]),
+        select("With dials, who acts first", "commitOrder", [["dial", "The lowest dial, ties from the lead"], ["table", "Round the table from the lead"]]),
         select("Network score", "networkScore", [["reach", "Reach (settled)"], ["crossings", "Crossings"]]),
         select("Income", "incomeMode", [["earn", "Earn pays your income (settled)"], ["round", "Passive, every round; Earn N = N money"]]),
         check("Dig anywhere (stranded ditches)", "connectionRequired", "Replaces the settled connection rule: a canal may be dug anywhere, and counts once something links it to the sea", true),
@@ -438,7 +476,8 @@ const STORY = [
 
 /** Games from the front door use the game's own rules, whatever the designer's page holds. */
 function frontSetup(players, seats) {
-  const cfg = defaultSetup(null);
+  const cfg = defaultSetup({ ...SETUP_EXTRAS, cardSet: store.get("canals.cardSet") || "v2", setupVersion: SETUP_VERSION });
+  cfg.commit = store.get("canals.commit") === "dial" ? "dial" : cfg.commit;
   cfg.players = players; cfg.seats = seats;
   cfg.aiPace = store.get("canals.setup")?.aiPace || "normal";
   cfg.seed = Math.floor(Math.random() * 1e6);
@@ -468,6 +507,11 @@ function renderHome() {
       h("p", { class: "hero-sub" }, "A game of water, burrows and borrowed hands, for 2 to 5 players"),
       STORY.map((t) => h("p", { class: "story" }, t)),
       versionBadge()),
+    data.altSixAnimals?.length ? h("p", { class: "card-set" }, h("label", { class: "row" }, h("span", { class: "muted" }, "Animals at the fair"),
+      h("select", { onchange: (e) => store.set("canals.cardSet", e.target.value) },
+        Object.entries(CARD_SETS).map(([v, x]) => h("option", { value: v, selected: (store.get("canals.cardSet") || "v2") === v || null }, x.name)))),
+      h("label", { class: "row", title: "Everyone chooses a card and how many to discard at the same time; then the lowest dial acts first." },
+        h("input", { type: "checkbox", checked: store.get("canals.commit") === "dial" || null, onchange: (e) => store.set("canals.commit", e.target.checked ? "dial" : "off") }), "Everyone chooses at once, with a dial (test)")) : null,
     h("div", { class: "doors" },
       saved && !saved.over ? h("section", { class: "door resume" }, h("h2", {}, "Carry on"),
         h("p", {}, `Your game in round ${saved.round}, with ${saved.players.map((pl) => pl.name).join(", ")}.`),
@@ -483,7 +527,13 @@ function renderHome() {
         h("p", { class: "muted" }, "Pass this device around, or invite friends to join from their own."),
         h("div", { class: "row wrap" },
           [2, 3, 4].map((n) => h("button", { onclick: () => hotSeat(n) }, `${n} at this screen`)),
-          h("button", { onclick: () => { setup = defaultSetup(store.get("canals.setup")); renderSetup(); hostQuick(); } }, "Online, with an invite link"))),
+          h("button", { onclick: () => {
+            setup = defaultSetup(store.get("canals.setup"));
+            setup.commit = store.get("canals.commit") === "dial" ? "dial" : "off";
+            const set = store.get("canals.cardSet") || "v2";
+            if (setup.cardSet !== set) chooseCardSet(set); else renderSetup();
+            hostQuick();
+          } }, "Online, with an invite link"))),
       h("section", { class: "door" }, h("h2", {}, "How to play"),
         h("p", { class: "muted" }, "One screen to start; the full rules when you want them. Your first game also has a guide."),
         h("div", { class: "row wrap" }, h("button", { onclick: quickStart }, "Quick start"), rulesButton("Full rules")))),
@@ -504,6 +554,7 @@ function quickStart() {
     h("div", { class: "export-box quick-start" },
       h("h2", {}, "Canals in one screen"),
       h("ol", {},
+        (app.querySelector(".home") ? store.get("canals.commit") : cfg.commit) === "dial" ? step("", "First, everyone chooses at once:", "a card, and a number on a dial for how many others they will discard. All are turned up together, and the lowest dial acts first.") : null,
         step(1, "Each turn, play one card", "from your hand of three. A card does one thing: dig, build, buy a card, or earn money. You may discard other cards to boost it."),
         step(2, "Dig canals", "from your harbour, along the borders between hexes. Each hex your canals open is open water."),
         step(3, "Build", "on land beside your own canals. Buildings score, raise your income, and unlock crafts in your lodge."),
@@ -633,7 +684,7 @@ function mapPreview() {
   const legend = h("div");
   refreshPreview = () => {
     try {
-      const s = E.createGame(gameData(), structuredClone(setup));
+      const s = E.createGame(gameData(), gameConfig(setup));
       renderBoard(svg, s, { still: true, coords: true });
       svg.setAttribute("aria-label", "Map preview");
       const hx = Object.values(s.board.hexes);
@@ -678,7 +729,7 @@ function finishedList() {
 
 function gameData(chosen = setup) {
   return {
-    cards: data.cards, terrain: data.terrain,
+    cards: cardsFor(chosen), terrain: data.terrain,
     hexes: chosen.map === "stage1" && data.stage1Hexes?.length ? data.stage1Hexes
       : chosen.map === "alt-12x11" && data.altHexes?.length ? data.altHexes
       : chosen.map === "classic" && data.classicHexes?.length ? data.classicHexes : data.hexes,
@@ -691,7 +742,7 @@ async function startGame() {
   if (setup.seats.includes("remote") && net.role !== "host" && !(await openTable())) return;
   refreshPreview = null;
   stopAi();
-  state = E.createGame(gameData(), structuredClone(setup));
+  state = E.createGame(gameData(), gameConfig(setup));
   // The seat is kept on the player, so a saved game resumes with its computers.
   state.players.forEach((pl, i) => {
     if (setup.seats[i] === "remote") pl.remote = true;
@@ -737,6 +788,7 @@ function act(cmd) {
   }
   const res = applyMove(cmd);
   if (!res.ok) return toast(res.reason);
+  if (cmd.type === "withdraw") return afterCommit();
   afterMove(res.ended);
 }
 
@@ -748,9 +800,10 @@ function applyMove(cmd) {
     return { ok: true };
   }
   const snap = JSON.stringify(state);
-  const mover = state.current, wasTurn = state.turnNumber;
+  const mover = state.current, wasTurn = state.turnNumber, wasCommit = committing();
   const res = applyCommand(state, cmd);
   if (!res.ok) return res;
+  if (wasCommit) timeCommit();
   // How long each turn took (the reports carry it: docs/state-of-play.md 5.2).
   if (state.turnNumber !== wasTurn) {
     const at = Date.now();
@@ -760,6 +813,19 @@ function applyMove(cmd) {
   // Moves that show hidden information (a new market card) can't be undone.
   if (res.ended || res.reveals) undo = []; else undo.push(snap);
   return res;
+}
+
+/** Once every dial is in: how long the table took to choose together (reports: does the dial save time?). */
+function timeCommit() {
+  if (committing()) return;
+  const at = Date.now();
+  (state.timing ||= []).push({ round: state.round, player: null, commit: true, ms: state.turnStart ? at - state.turnStart : null });
+  state.turnStart = at;
+}
+
+/** After a commitment made elsewhere (a computer, a guest): redraw, leaving what is being chosen here alone. */
+function afterCommit() {
+  if (committing()) { persist(); pushState(); renderGame(); } else afterMove(true);
 }
 
 function afterMove(ended) {
@@ -805,7 +871,10 @@ function stopAi() { clearTimeout(aiTimer); aiTimer = null; aiFailed = null; }
 
 /** If a computer is to move, play its turn after the chosen delay. */
 function scheduleAi() {
-  if (net.role === "guest" || aiTimer || aiFailed || !state || state.over || !E.currentPlayer(state).ai) return;
+  if (net.role === "guest" || aiTimer || aiFailed || !state || state.over) return;
+  // Everyone chooses at once: the computers set their dials straight away, one by one behind the scenes.
+  if (committing()) { if (aiToCommit() >= 0) aiTimer = setTimeout(aiCommit, 60); return; }
+  if (!E.currentPlayer(state).ai) return;
   // Leave time for the last turn's playback (animateLastTurn) before the next.
   aiTimer = setTimeout(aiTurn, (PACES[setup?.aiPace] || PACES.normal)[1] + playbackMs);
 }
@@ -820,11 +889,36 @@ function plannerTurn(st, rnd) {
   return bot.playTurn(st);
 }
 
+const aiToCommit = () => state.players.findIndex((p, i) => p.ai && state.commits[i] === false);
+
+/** One computer's commitment. It sees only what its player could: nobody else's is in the copy it thinks in. */
+function aiCommit() {
+  aiTimer = null;
+  if (!state || !committing()) return;
+  const i = aiToCommit();
+  if (i < 0) return;
+  const kind = state.players[i].ai, as = { ...state, current: i }, rnd = makeRng((state.config.seed || 1) * 31 + state.log.length * 7 + i);
+  try {
+    const c = kind === "planner" ? commitmentOf(as, (view) => plannerTurn(view, rnd))
+      : kind === "random" ? commitmentOf(as, (view) => AGENTS.random(view, rnd))
+      : asCommitment(as, bestPlay(E.asIfTurn(state, i), null, { fast: true }));
+    const res = E.commit(state, c, i);
+    if (!res.ok) throw new Error(res.reason);
+  } catch (err) {
+    aiFailed = `${state.players[i].name}: ${err.message || err}`;
+    renderGame();
+    return;
+  }
+  timeCommit();
+  afterCommit();
+}
+
 function aiTurn() {
   aiTimer = null;
   const p = E.currentPlayer(state);
   if (!p?.ai || state.over) return;
-  const turn = p.ai === "planner" ? plannerTurn : AGENTS[p.ai] || AGENTS.greedy;
+  // Held to a dial, the planner's choice is made; the greedy bot's hand carries it out.
+  const turn = p.ai === "planner" && !E.dialsOn(state) ? plannerTurn : AGENTS[p.ai] || AGENTS.greedy;
   const before = JSON.stringify(state);
   try {
     // Seeded from the game, so a resumed game makes the same computer choices.
@@ -851,8 +945,9 @@ function poolLine(pool) {
   return items.length ? items.map(([k, l, ic]) => h("span", { class: "pill action-pill" }, icon(ic), ` ${l} ×${pool[k]}`)) : h("span", { class: "muted" }, "nothing left to do — end your turn");
 }
 
-function previewEffects(d, n) {
-  const fx = resolveEffects(d, n);
+function previewEffects(d, n, others = []) {
+  const pair = d.boostCost.kind === "pair", fx = pair ? {} : resolveEffects(d, n);
+  if (pair) for (const x of others) for (const [k, v] of Object.entries(resolveEffects(x, 0))) fx[k] = (fx[k] || 0) + v;
   const names = { money: "money", income: "income", keys: "keys", handSize: "hand size", dig: "dig", build: "build", buy: "buy",
     digDiscount: "−dig cost", buildDiscount: "−build cost", buyDiscount: "−card cost", trashAny: "trash", trashHand: "trash (hand)",
     trashDiscard: "trash (discard)", extraDraw: "extra draw", pearl: "pearl", pearlTrack: "pearl track" };
@@ -882,9 +977,12 @@ function statLine(pl, i, piles) {
 }
 
 function renderGame(newTurn = false) {
-  const p = E.currentPlayer(state);
-  const t = state.turn;
-  const acting = canMove(state.current);          // this device moves for the current seat
+  const t = state.turn, choosing = committing();
+  const at = choosing ? commitSeat() ?? state.current : state.current;   // whose move this screen is about
+  const p = state.players[at];
+  const acting = choosing ? commitSeat() !== null : canMove(state.current);   // this device moves for that seat
+  const held = E.heldTo(state);                   // on their turn: the card and number they are held to
+  if (held && acting && t.phase === "choose") keepToDial(held, p);
   const vi = viewerSeat(), me = vi === null ? null : state.players[vi];
   if (!state.buildingTypes.some((b) => b.id === buildType)) buildType = state.buildingTypes[0].id;
   // The lodge slot the building comes from: the one chosen if it can still be built, else the engine's choice.
@@ -917,7 +1015,8 @@ function renderGame(newTurn = false) {
   // Hand
   let controls;
   const hand = h("div", { class: "hand" });
-  if (!acting) {
+  if (choosing) controls = commitControls(hand, me, vi, acting);
+  else if (!acting) {
     // Someone else's turn: a computer, a player on another device, or a
     // hot-seat player who isn't looking. Keep their hand hidden; show this
     // device's own player's hand so they can plan.
@@ -950,6 +1049,12 @@ function renderGame(newTurn = false) {
         return h("button", { onmouseenter: () => flashHexes([hk]), onmouseleave: () => flashHexes([]), onclick: () => act({ type: "harbour", hex: hk }) },
           h("b", {}, harbourName(state, hk)), cost ? ` · deep, costs ${cost} money` : " · free");
       })));
+  } else if (t.phase === "choose" && held?.paw) {
+    for (const uid of p.hand) hand.append(cardView(E.def(state, uid), { key: `c${uid}`, cls: uid === held.uid ? "selected" : "dim", badge: uid === held.uid ? "FORAGE" : null }));
+    controls = h("div", { class: "controls" }, h("p", {}, "You set the dial to forage."),
+      h("div", { class: "row wrap" },
+        h("button", { class: "primary", onclick: () => act({ type: "forage", uid: held.uid }) }, `Forage this card for ${state.config.forageOne}`),
+        state.config.forageHand > 0 ? h("button", { onclick: () => act({ type: "forage", uid: "hand" }) }, `Forage your whole hand for ${state.config.forageHand}`) : null));
   } else if (t.phase === "choose") {
     for (const uid of p.hand) {
       const d = E.def(state, uid);
@@ -957,11 +1062,16 @@ function renderGame(newTurn = false) {
       hand.append(cardView(d, {
         key: `c${uid}`,
         cls: isPlay ? "selected" : isDisc ? "discarding" : "clickable",
-        badge: isPlay ? "PLAY" : isDisc ? "DISCARD" : null,
+        badge: isPlay ? "PLAY" : isDisc ? (playsTwo() ? "TOGETHER" : "DISCARD") : null,
         onclick: () => {
+          if (held && uid === held.uid) return;            // held to this card
           if (sel.play === null || sel.play === uid) { sel.play = sel.play === uid ? null : uid; sel.discards.clear(); }
           else if (isDisc) sel.discards.delete(uid);
-          else sel.discards.add(uid);
+          else {
+            // At the dial's number another pick takes the place of the first.
+            if (held && !playsTwo() && held.n > 0 && sel.discards.size >= held.n) sel.discards.delete([...sel.discards][0]);
+            if (!held || held.n > 0 || playsTwo()) sel.discards.add(uid);
+          }
           renderGame();
         },
       }));
@@ -979,27 +1089,32 @@ function renderGame(newTurn = false) {
         p.hand.length ? (t.secondWind ? h("p", {}, h("b", {}, "Second wind: "), "choose a second card to play.") : [h("p", {}, "Choose a card to play."), forage]) : [h("p", {}, "Your hand is empty."), h("button", { onclick: () => act({ type: "pass" }) }, "Pass")]);
     } else {
       const d = E.def(state, sel.play), n = sel.discards.size;
-      const legal = legalDiscardCount(d, n);
-      const bc = d.boostCost;
-      const need = bc.kind === "threshold" ? `Boost: discard exactly ${bc.n}.` : bc.kind === "scalar" ? "Boost: discard any number — scales per card." : "No boost on this card.";
+      const bc = d.boostCost, others = [...sel.discards].map((u) => E.def(state, u)), pair = bc.kind === "pair";
+      // Held to a dial: exactly that many, whether or not they pay the boost.
+      const pays = legalDiscards(d, others), wasted = held && !pair && n > 0 && !pays;
+      const legal = pair ? pays : held ? n === held.n : legalDiscardCount(d, n);
+      const left = pair && n ? p.hand.length - 1 - n : 0;
+      const need = pair ? "Click two other cards: both are played at once, without their boosts, and the rest of your hand is discarded." : bc.kind === "threshold" ? `Boost: discard exactly ${bc.n}.` : bc.kind === "scalar" ? "Boost: discard any number — scales per card." : "No boost on this card.";
       controls = h("div", { class: "controls" },
-        h("p", {}, h("b", {}, displayName(d)), " — ", need, bc.kind !== "none" ? " Click other cards to discard them." : ""),
-        h("p", { class: legal ? "" : "warn" }, legal ? `Gives: ${previewEffects(d, n)}` : `Can't discard ${n} for this boost.`),
+        held ? dialLine(held, p, n) : null,
+        h("p", {}, h("b", {}, displayName(d)), " — ", need, bc.kind !== "none" && !pair ? " Click other cards to discard them." : ""),
+        h("p", { class: legal ? "" : "warn" }, wasted && legal ? [h("span", { class: "warn" }, "These discards do not pay the boost. "), `Gives: ${previewEffects(d, 0)}`]
+          : legal ? `Gives: ${previewEffects(d, n, others)}` : held && !pair ? `Choose ${held.n} card${held.n === 1 ? "" : "s"} to discard: ${n} so far.` : pair ? `Two cards at most, and not another ${displayName(d)}.` : `Can't discard ${n} for this boost.`),
         h("div", { class: "row" },
           h("button", { class: "primary", disabled: !legal, onclick: () => {
             const play = sel.play, discards = [...sel.discards];
             sel = { play: null, discards: new Set() };
             act({ type: "play", play, discards });
-          } }, n ? `Play and discard ${n}` : "Play"),
+          } }, pair && n ? `Play ${n === 1 ? "it" : "both"}${left > 0 ? ` and discard ${left}` : ""}` : n ? `Play and discard ${n}` : "Play"),
           ...E.boardBoosts(state, state.current, d).map((b) => {
-            const ok = E.boardBoostLegal(state, b, [...sel.discards]);
+            const ok = E.boardBoostLegal(state, b, [...sel.discards]) && (!held || n === held.n);
             return h("button", { disabled: !ok || null, title: `Board boost (${E.techName(state, b)}): ${E.BOARD_BOOSTS[b].text}, instead of the card's own boost`, onclick: () => {
               const play = sel.play, discards = [...sel.discards];
               sel = { play: null, discards: new Set() };
               act({ type: "play", play, discards, board: b });
             } }, `${E.techName(state, b)}: ${E.BOARD_BOOSTS[b].text}`);
           }),
-          state.config.forageOne > 0 && !n && !t.secondWind ? h("button", { title: "Discard this card face down for money instead of playing it. The turn ends, with no pearl progress.", onclick: () => {
+          state.config.forageOne > 0 && (!n || held) && !t.secondWind ? h("button", { title: "Discard this card face down for money instead of playing it. The turn ends, with no pearl progress.", onclick: () => {
             const uid = sel.play;
             sel = { play: null, discards: new Set() };
             act({ type: "forage", uid });
@@ -1014,7 +1129,7 @@ function renderGame(newTurn = false) {
     }
     const played = t.played ? E.def(state, t.played) : null;
     controls = h("div", { class: "controls" },
-      played ? h("p", {}, "Played ", h("b", {}, displayName(played)), t.discards.length ? ` (discarded ${t.discards.length})` : "", ". Available: ") : null,
+      played ? h("p", {}, "Played ", h("b", {}, displayName(played)), t.together ? ` with ${t.together.map((u) => displayName(E.def(state, u))).join(" and ")}` : "", t.discards.length ? ` (discarded ${t.discards.length})` : "", ". Available: ") : null,
       h("div", { class: "row wrap" }, poolLine(t.pool)),
       pearlMenu(p),
       t.pool.build > 0 && state.buildingTypes.length > 1 ? buildingPicker(p) : null,
@@ -1073,7 +1188,7 @@ function renderGame(newTurn = false) {
   // Players: the others compact, with labels on hover.
   const others = state.players.map((pl, i) => {
     const sc = E.score(state, i);
-    return h("div", { class: "player" + (i === state.current ? " active" : ""), style: `--pc:${pl.colour}`, "data-key": `player-${i}` },
+    return h("div", { class: "player" + (!choosing && i === state.current ? " active" : ""), style: `--pc:${pl.colour}`, "data-key": `player-${i}` },
       h("div", { class: "pname" }, crest(pl, i), pl.name,
         pl.takenOver ? h("span", { class: "muted" }, " · computer, until they rejoin")
           : pl.ai ? h("span", { class: "muted" }, " · computer") : null,
@@ -1090,7 +1205,7 @@ function renderGame(newTurn = false) {
   // What the others did since this player's last turn.
   const since = me && me.seen !== undefined ? state.log.slice(me.seen) : [];
   const recap = since.length && state.players.length > 1
-    ? h("details", { class: "recap", open: t.phase === "choose" || null },
+    ? h("details", { class: "recap", open: ["choose", "commit"].includes(t.phase) || null },
       h("summary", {}, me === p ? "Since your last turn" : "Since your turn"),
       h("div", { class: "log" }, since.slice(-30).map((l) => h("div", {}, themeLog(state, l.msg)))))
     : null;
@@ -1118,7 +1233,8 @@ function renderGame(newTurn = false) {
       h("div", { class: "row wrap" }, tableBadge(), rulesButton("Rules"), settingsMenu(),
         net.role === "guest" ? confirmButton("Leave", "Leave the table? Click again", leaveTable)
           : confirmButton("Quit", net.role === "host" ? "End the game for everyone? Click again" : "Quit? Click again", () => { store.del("canals.game"); renderHome(); }))),
-    promptBar(acting, p),
+    promptBar(acting, p, at),
+    dialStrip(),
     h("main", {},
       h("div", { class: "left" },
         h("div", { class: "board-wrap" }, boardSvg, zoomCtl, info),
@@ -1134,10 +1250,10 @@ function renderGame(newTurn = false) {
   flipLast(flip);
   animateLastTurn();
   tideBanner();
-  if (newTurn && acting && net.role === "guest") toast("Your turn");
+  if (newTurn && acting && net.role === "guest") toast(choosing ? "A new round: choose your card" : "Your turn");
   if (newTurn && acting && localSeats().length > 1) {
     const cover = h("div", { class: "cover", onclick: () => cover.remove() },
-      h("div", {}, crest(p, state.current, "big"), h("h2", {}, `${whose(p.name)} turn`),
+      h("div", {}, crest(p, at, "big"), h("h2", {}, choosing ? `${p.name}: choose in secret` : `${whose(p.name)} turn`),
         h("p", {}, `Round ${state.round}. Click to reveal your hand.`)));
     document.body.append(cover);
   }
@@ -1467,17 +1583,113 @@ function prizeView() {
     })));
 }
 
+// --------------------------------------------------------------------------- //
+// Committing with a dial (rule commit, docs/length-and-dials.md 3)
+// --------------------------------------------------------------------------- //
+
+const PAW = "🐾";
+const dialWords = (c) => (c.paw ? "forage" : String(c.n));
+
+/** "Waiting for Ana and Hazel." */
+function waitingWords() {
+  const names = state.players.filter((_, i) => state.commits[i] === false).map((pl) => pl.name);
+  return names.length ? `Waiting for ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ` : ""}${names.at(-1)}.` : "";
+}
+
+/** Keep the selection to what the dial says: that card, and when there is no choice, those discards. */
+function keepToDial(held, p) {
+  if (held.paw) return;
+  const rest = p.hand.filter((u) => u !== held.uid);
+  if (sel.play !== held.uid) sel = { play: held.uid, discards: new Set() };
+  for (const u of sel.discards) if (!rest.includes(u)) sel.discards.delete(u);
+  if (E.def(state, held.uid).boostCost.kind === "pair") return;
+  if (held.n === rest.length) sel.discards = new Set(rest);
+  else if (sel.discards.size > held.n) sel.discards.clear();      // the dial was turned down
+}
+
+/** The hand and the dial, for the seat choosing here; or what this player has set, while the others choose. */
+function commitControls(hand, me, vi, acting) {
+  if (aiFailed) return h("div", { class: "controls" }, h("p", { class: "warn" }, `A computer could not choose. ${aiFailed}`),
+    net.role !== "guest" ? h("button", { class: "primary", onclick: () => { aiFailed = null; renderGame(); } }, "Try again") : null);
+  if (!acting) {
+    const mine = me ? state.commits[vi] : null;
+    if (me) for (const uid of me.hand) hand.append(cardView(E.def(state, uid), { key: `c${uid}`, cls: uid === mine?.uid ? "selected" : "dim", badge: uid === mine?.uid ? (mine.paw ? "FORAGE" : `DIAL ${mine.n}`) : null }));
+    const away = net.role === "host" ? state.players.map((_, i) => i).filter((i) => state.commits[i] === false && seatStatus(i) === "away") : [];
+    return h("div", { class: "controls" },
+      h("p", { class: "thinking" }, mine ? h("span", {}, "You chose ", h("b", {}, displayName(E.def(state, mine.uid))), mine.paw ? ", to forage. " : `, dial ${mine.n}. `) : null, waitingWords()),
+      mine ? h("button", { class: "ghost", onclick: () => act({ type: "withdraw", seat: vi }) }, "Change my mind") : null,
+      away.map((i) => h("p", { class: "row wrap" }, h("span", { class: "warn" }, `${state.players[i].name} isn't connected. `), h("button", { onclick: () => takeOver(i) }, `Let the computer play for ${state.players[i].name}`))));
+  }
+  const p = me;
+  for (const uid of p.hand) hand.append(cardView(E.def(state, uid), { key: `c${uid}`, cls: sel.play === uid ? "selected" : "clickable", badge: sel.play === uid ? "YOUR CARD" : null,
+    onclick: () => { sel.play = sel.play === uid ? null : uid; renderGame(); } }));
+  if (sel.play === null || !p.hand.includes(sel.play)) { sel.play = null; return h("div", { class: "controls" }, h("p", {}, "Choose the card you will play this round. Nobody sees it until everyone has chosen.")); }
+  const d = E.def(state, sel.play), pair = d.boostCost.kind === "pair", max = p.hand.length - 1;
+  if (sel.dial === undefined || (pair && sel.dial !== "paw") || (sel.dial !== "paw" && sel.dial > max)) sel.dial = 0;
+  const pays = (n) => n === 0 || (d.boostCost.kind === "colour" ? n === 1 && p.hand.some((u) => u !== sel.play && E.def(state, u).role === d.boostCost.role) : legalDiscardCount(d, n));
+  const stop = (v, label, title) => h("button", { class: `dial-stop${sel.dial === v ? " on" : ""}`, role: "radio", "aria-checked": sel.dial === v ? "true" : "false", title, onclick: () => { sel.dial = v; renderGame(); } }, label);
+  return h("div", { class: "controls" },
+    h("div", { class: "dial", role: "radiogroup", "aria-label": "How many cards you will discard" },
+      (pair ? [0] : Array.from({ length: max + 1 }, (_, n) => n)).map((n) => stop(n, String(n), n ? `Discard ${n} with it` : "Discard nothing")),
+      state.config.forageOne > 0 ? stop("paw", PAW, `Forage: this card for ${state.config.forageOne}${state.config.forageHand > 0 ? `, or your whole hand for ${state.config.forageHand}` : ""}`) : null),
+    h("p", {}, sel.dial === "paw" ? `Forage: on your turn, this card for ${state.config.forageOne} money, or your whole hand for ${state.config.forageHand}.`
+      : pair ? "This card plays two others. You choose them on your turn; its dial stays at 0."
+      : [`On your turn you play it and discard ${sel.dial === 0 ? "nothing" : `${sel.dial} other card${sel.dial === 1 ? "" : "s"}`}. `, `Gives: ${previewEffects(d, pays(sel.dial) ? sel.dial : 0)}.`,
+        pays(sel.dial) ? "" : h("span", { class: "warn" }, " That number does not pay its boost.")]),
+    h("p", { class: "hint" }, "The lowest dial acts first."),
+    h("button", { class: "primary", onclick: () => {
+      const uid = sel.play, paw = sel.dial === "paw", n = sel.dial;
+      sel = { play: null, discards: new Set() };
+      act({ type: "commit", uid, ...(paw ? { paw: true } : { n }), seat: vi });
+    } }, "Set it face down"));
+}
+
+/** On your turn: what the dial says, and the pearl that turns it. */
+function dialLine(held, p) {
+  const turn = (by) => h("button", { class: "ghost small-btn", title: "Once a turn. The order of play does not change.", onclick: () => act({ type: "dial", by }) }, `1 pearl: turn it to ${held.n + by}`);
+  const free = (p.pearls || 0) > 0 && !state.turn.dialTurned && E.def(state, held.uid).boostCost.kind !== "pair";
+  return h("p", { class: "row wrap dial-line" }, h("span", { class: "dial-face" }, held.n), h("span", {}, "is what your dial says."),
+    free && held.n > 0 ? turn(-1) : null, free && held.n < p.hand.length - 1 ? turn(1) : null);
+}
+
+let turnedUp = null;   // the round whose cards were last seen turned up, so they flip only once
+/** The round at a glance: who has chosen; then every card and dial, in the order they act. */
+function dialStrip() {
+  if (!E.dialsOn(state) || !state.commits || !["commit", "choose", "resolve"].includes(state.turn?.phase)) return null;
+  const n = state.players.length, choosing = committing();
+  const seats = choosing ? state.players.map((_, k) => (state.lead + k) % n) : state.order;
+  const key = `${state.startedAt || ""}|${state.round}`, fresh = !choosing && turnedUp !== key;
+  if (!choosing) turnedUp = key;
+  return h("div", { class: `dial-strip${choosing ? " choosing" : ""}${fresh ? " fresh" : ""}`, "aria-label": choosing ? "Who has chosen" : "The order of this round" }, seats.map((i, at) => {
+    const pl = state.players[i], c = state.commits[i], d = !choosing && c ? E.def(state, c.uid) : null;
+    const cls = choosing ? (c === false ? "" : " set") : at < state.orderAt ? " done" : at === state.orderAt ? " now" : "";
+    return h("div", { class: `dial-seat${cls}`, style: `--pc:${pl.colour}` }, crest(pl, i),
+      h("span", { class: "dial-name" }, pl.name, i === state.lead ? h("span", { class: "lead", title: "The lead marker: first among equal dials. It passes each round." }, " ⚑") : null),
+      choosing ? h("span", { class: "muted" }, c === false ? "choosing…" : c === null ? "no cards" : "ready")
+        : d ? [h("span", { class: `pill c-${ROLES[d.role].colour}` }, displayName(d)), h("span", { class: "dial-face", title: c.paw ? "forages" : `discards ${c.n}` }, c.paw ? PAW : c.n)]
+        : h("span", { class: "muted" }, "no cards"));
+  }));
+}
+
 /** One line that says what to do now, in the same place every time; a guide for a first game. */
-function promptBar(acting, p) {
-  const t = state.turn;
+function promptBar(acting, p, at = state.current) {
+  const t = state.turn, held = E.heldTo(state);
   let text, guide = null;
-  if (!acting) text = p.ai ? `${p.name} is playing…` : `Waiting for ${p.name}…`;
+  if (committing()) {
+    text = !acting ? `Everyone is choosing. ${waitingWords()}` : sel.play === null ? "Choose your card for this round, in secret." : "Set the dial: how many other cards will you discard with it?";
+    guide = "Everyone chooses at once. Then all are turned up, and the lowest dial acts first. Which cards you discard, and where you dig, build or buy, you choose on your turn.";
+  } else if (acting && t.phase === "choose" && held) {
+    text = held.paw ? "You set the dial to forage." : E.def(state, held.uid).boostCost.kind === "pair" ? "Click the two cards to play together, then press Play."
+      : held.n ? `Your dial says ${held.n}: click ${held.n === 1 ? "a card" : `${held.n} cards`} to discard, then press Play.` : "Your dial says 0: play your card.";
+    guide = "You are held to the card and the number. If the card is no use to you now, forage with it instead; a pearl turns the dial by one.";
+  } else if (!acting) text = p.ai ? `${p.name} is playing…` : `Waiting for ${p.name}…`;
   else if (t.phase === "harbour") { text = "Choose your harbour: click a ringed harbour on the map."; guide = "Your canals begin at your harbour. A deep harbour reaches the meadows sooner, and costs some of your starting money."; }
   else if (t.phase === "startTech") { text = "Choose your starting craft."; guide = "Your lodge holds crafts: lasting abilities. Each building you place later empties a lodge slot and gives you its craft and income. This one is free."; }
   else if (t.phase === "choose") {
-    text = sel.play === null ? "Choose a card to play." : "Boost it? Click other cards to discard them, then press Play.";
+    text = sel.play === null ? "Choose a card to play." : playsTwo() ? "Click the two cards to play together, then press Play." : "Boost it? Click other cards to discard them, then press Play.";
     guide = sel.play === null
       ? "Each turn you play one card. Cards you keep in hand move your pearl track; a full track gives a pearl. No good card? Forage: discard for money."
+      : playsTwo() ? "This card does nothing alone: it plays two others from your hand in one turn, without their boosts."
       : "A boost is the line after 'Discard': discard that many other cards for the extra. Or play it plain.";
   } else {
     const pool = t.pool, todo = [];
@@ -1493,7 +1705,7 @@ function promptBar(acting, p) {
   }
   const guiding = acting && guideOn();
   return h("div", { class: "prompt-bar", role: "status", "aria-live": "polite" },
-    h("div", { class: "prompt-main" }, crest(p, state.current), h("span", {}, text)),
+    h("div", { class: "prompt-main" }, crest(p, at), h("span", {}, text)),
     guiding && guide ? h("div", { class: "guide" }, h("span", { class: "guide-tag" }, "Guide"), guide,
       h("button", { class: "ghost small-btn", onclick: () => { store.set("canals.guided", true); renderGame(); } }, "Hide the guide")) : null);
 }
@@ -1612,11 +1824,16 @@ function canMove(i) {
   if (net.role === "guest") return i === net.mySeat;
   return !pl.remote;
 }
+/** Is the table in the part of a round where everyone sets a dial (rule commit)? */
+const committing = () => state?.turn?.phase === "commit";
+/** The seat to choose on this device now: the first of ours still to choose, or null. */
+const commitSeat = () => { const i = state.players.findIndex((_, k) => state.commits[k] === false && canMove(k)); return i < 0 ? null : i; };
 /** Seats this device plays (for the pass-the-device screen). */
 function localSeats() { return state.players.map((_, i) => i).filter(canMove); }
 /** Whose hand this device shows: the seat to move if it's ours, else our own seat. */
 function viewerSeat() {
-  if (canMove(state.current)) return state.current;
+  if (committing()) { const c = commitSeat(); if (c !== null) return c; }
+  else if (canMove(state.current)) return state.current;
   if (net.role === "guest") return net.mySeat ?? null;
   const mine = state.players.map((_, i) => i).filter((i) => !state.players[i].ai && !state.players[i].remote);
   return mine.length === 1 ? mine[0] : null;
@@ -1734,10 +1951,12 @@ function hostMessage(conn, msg) {
     const seat = seatOfConn(conn);
     const no = (why) => net.table.send(conn, { t: "error", msg: why });
     if (!inGame() || !state || state.over) return no("The game hasn't started.");
-    if (seat < 0 || seat !== state.current || state.players[seat].ai || !state.players[seat].remote) return no("It's not your turn.");
-    const res = applyMove(msg.cmd);
+    // While everyone sets a dial, any seat may choose or change its mind: its own only.
+    const own = committing() && ["commit", "withdraw"].includes(msg.cmd?.type);
+    if (seat < 0 || (!own && seat !== state.current) || (committing() && !own) || state.players[seat].ai || !state.players[seat].remote) return no("It's not your turn.");
+    const res = applyMove(own ? { ...msg.cmd, seat } : msg.cmd);
     if (!res.ok) return no(res.reason);
-    afterMove(res.ended);
+    if (own) afterCommit(); else afterMove(res.ended);
   }
 }
 
@@ -1789,7 +2008,12 @@ function seatInfo() {
 function pushState() {
   if (net.role !== "host" || !net.table || !state) return;
   const seats = seatInfo(), undoable = undo.length > 0;
-  net.table.broadcast((conn) => ({ t: "state", state, you: (() => { const i = seatOfConn(conn); return i >= 0 ? i : null; })(), seats, undoable }));
+  net.table.broadcast((conn) => {
+    const i = seatOfConn(conn), you = i >= 0 ? i : null;
+    // Dials stay secret until they are turned up: a guest's device is told only that the others are set.
+    const shown = committing() ? { ...state, commits: state.commits.map((c, k) => (k === you || !c ? c : { hidden: true })) } : state;
+    return { t: "state", state: shown, you, seats, undoable };
+  });
 }
 
 /** Send the seats to every guest while the host is still setting up (host only). */
@@ -1907,10 +2131,11 @@ function guestMessage(msg) {
   if (msg.t === "state") {
     const before = state;
     state = msg.state; net.mySeat = msg.you; net.seats = msg.seats || []; net.undoable = !!msg.undoable;
-    const turned = !before || before.current !== state.current || before.round !== state.round;
+    // Another player's dial going in is no reason to lose what is being chosen here.
+    const turned = !before || before.round !== state.round || (before.turn?.phase === "commit") !== committing() || (!committing() && before.current !== state.current);
     if (turned) { sel = { play: null, discards: new Set() }; redrawing = false; }
     if (state.over) { if (!before?.over) keepFinished(state); return renderEnd(); }
-    return renderGame(turned && canMove(state.current));
+    return renderGame(turned && (committing() ? commitSeat() !== null : canMove(state.current)));
   }
   if (msg.t === "error") return toast(msg.msg);
   if (msg.t === "bye") { toast(msg.msg || "The host closed the table."); leaveTable(); }

@@ -273,7 +273,7 @@ export class PlannerBot extends SearchBot {
   }
 
   playTurn(st) {
-    if (st.turn?.phase === "harbour" || st.turn?.phase === "startTech" || !E.currentPlayer(st).hand.length) return super.playTurn(st);
+    if (st.turn?.phase === "harbour" || st.turn?.phase === "startTech" || E.dialsOn(st) || !E.currentPlayer(st).hand.length) return super.playTurn(st);
     const c = this.choose(st);
     if (c?.greedy) return (this.opts.anchorTurn || greedyTurn)(st);
     this.seat = st.current;

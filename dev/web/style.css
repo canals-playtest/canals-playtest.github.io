@@ -600,3 +600,26 @@ svg.board { touch-action: pan-y; }
 .door .level { margin: 0 0 .6rem; gap: .3rem .5rem; flex-wrap: wrap; min-width: 0; }
 .door .level select { flex: 1 1 9rem; min-width: 0; max-width: 100%; }
 .door { min-width: 0; }
+
+/* A card's own ability (test card sets) */
+.card-ability { font-size: .7rem; font-weight: 600; line-height: 1.25; }
+.home .card-set { justify-content: center; display: flex; margin: 0 0 .75rem; }
+
+/* Committing with a dial (rule commit) */
+.dial { display: flex; gap: .5rem; flex-wrap: wrap; margin: .3rem 0 .5rem; }
+.dial-stop { width: 3rem; height: 3rem; border-radius: 50%; padding: 0; font-family: var(--display); font-size: 1.25rem; font-weight: 700; border-width: 2px; }
+.dial-stop.on { background: var(--accent); color: var(--accent-ink); border-color: var(--frame); box-shadow: 0 2px 0 var(--frame); }
+.dial-face { display: inline-grid; place-items: center; min-width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 2px solid var(--frame); background: var(--panel); color: var(--ink);
+  font-family: var(--display); font-weight: 700; font-size: .95rem; }
+.dial-strip { display: flex; gap: .5rem; flex-wrap: wrap; margin: 0 0 .7rem; }
+.dial-seat { display: flex; align-items: center; gap: .4rem; padding: .3rem .6rem; border: 1.5px solid var(--line); border-radius: 10px; background: var(--panel); }
+.dial-seat.now { border-color: var(--pc, var(--accent)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--pc, var(--accent)) 30%, transparent); }
+.dial-seat.done { opacity: .5; }
+.dial-seat.set { border-color: var(--ok); }
+.dial-name { font-weight: 700; }
+.dial-strip .lead { color: var(--warn); }
+.home .card-set { gap: 1.2rem; flex-wrap: wrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .dial-strip.fresh .dial-seat .pill, .dial-strip.fresh .dial-face { animation: turn-up .35s ease-out; }
+  @keyframes turn-up { from { transform: rotateY(90deg); } to { transform: none; } }
+}

@@ -1,0 +1,7 @@
+id,deck,name,role,base,boost_cost,boost,cost,vp,copies,dig_anywhere,ability,replaces,flavour,notes
+c2-bld-3,coastal-2,Hare,Build,Dig 1. Build 1,D2,-1DC. -1BC,5,1,3,,,c2-ern-1,Two things before breakfast.,"A dig and a build from one card. A Build card: it may dig, but a Dig card that builds would raise what Dig multiplies (docs/species-and-cards.md 9.2)."
+c2-dig-3,coastal-2,Mayfly,Dig,Dig 3. -1DC,,,4,,2,,oneday,,"One day, and a whole river.","Played once, then out of the game; it counts for no current, played or not, or it would be the cheapest seasoned Dig card to hoard. 1 off each dig: at full price a family could pay for barely one of the three. Takes nobody's place: the deck keeps its size at 2 to 5 players (deckSizes)."
+i-dig-4,inland,Goat,Dig,Dig 1. -1DC,,,3,,3,inland,surefoot,i-dig-2 i-ern-1,There is always a way up.,"Hills and crags cost it no more than the ground beside them. Few borders run between two crags, so digging those was left out."
+i-bld-3,inland,Carpenter Bee,Build,Build 1,D1,-1BC,4,,2,,ownwood,i-bld-2,Brings its own timber.,"The wood its builds need is free and needs no source."
+i-buy-3,inland,Roe Deer,Buy,Buy 1. -1CC,,,4,,2,,tohand,,Here before you called.,"The card it buys goes to your hand, not your discard pile."
+i2-spc-4,inland-2,Swift,Special,,P2,,6,4,2,,,i2-ern-1,Has not landed since spring.,"Two other cards from your hand at once, without their boosts; the rest of the hand is discarded."

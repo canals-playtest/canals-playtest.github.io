@@ -3,6 +3,10 @@
 // to the device that hosts an online game, which applies it for everyone.
 //
 //   { type: "play", play: uid, discards: [uid] }   play a card (cards are numbered), discarding to boost it
+//   { type: "commit", uid, n }                     commit to a card and a number of discards (rule commit "dial"),
+//   { type: "commit", uid, paw: true }             or to forage; `seat` names whose, as they may come in any order
+//   { type: "withdraw", seat }                     take a commitment back while others still choose
+//   { type: "dial", by: 1 | -1 }                   turn your dial by one, for a pearl, before you play
 //   { type: "dig", edge }                          dig the border `edge` ("q,r|q,r")
 //   { type: "build", hex, kind }                   build a building of type `kind`
 //   { type: "buy", slot }                          buy the market card in `slot`
@@ -24,6 +28,9 @@ export function validCommand(cmd) {
   switch (cmd.type) {
     case "play": return card(cmd.play) && Array.isArray(cmd.discards) && cmd.discards.length < 12 && cmd.discards.every(card)
       && (cmd.board === undefined || cmd.board === null || str(cmd.board));
+    case "withdraw": return int(cmd.seat);
+    case "commit": return card(cmd.uid) && (cmd.seat === undefined || int(cmd.seat)) && (cmd.paw === true ? cmd.n === undefined : cmd.paw === undefined && int(cmd.n));
+    case "dial": return cmd.by === 1 || cmd.by === -1;
     case "dig": return str(cmd.edge);
     case "build": return str(cmd.hex) && (cmd.kind === undefined || str(cmd.kind)) && (cmd.slot === undefined || str(cmd.slot));
     case "buy": return int(cmd.slot) && (cmd.top === undefined || typeof cmd.top === "boolean");
@@ -50,6 +57,9 @@ export function applyCommand(state, cmd) {
   let res, reveals = false, ended = false;
   switch (cmd.type) {
     case "play": res = E.playCard(state, cmd.play, cmd.discards, cmd.board || null); break;
+    case "commit": res = E.commit(state, cmd.paw ? { uid: cmd.uid, paw: true } : { uid: cmd.uid, n: cmd.n }, cmd.seat); ended = res.ok; reveals = true; break;
+    case "withdraw": res = E.withdraw(state, cmd.seat); reveals = true; break;
+    case "dial": res = E.turnDial(state, cmd.by); break;
     case "dig": res = E.dig(state, cmd.edge); break;
     case "harbour": res = E.chooseHarbour(state, cmd.hex); ended = res.ok; break;
     case "startTech": res = E.chooseStartTech(state, cmd.slot); ended = res.ok; break;

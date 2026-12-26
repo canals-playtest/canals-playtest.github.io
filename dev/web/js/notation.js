@@ -51,8 +51,21 @@ export function parseEffects(text, errors = []) {
 }
 
 /**
+ * Abilities: what a card does that no code says (the `ability` column).
+ * They hold for the turn the card is played.
+ */
+export const ABILITIES = {
+  oneday: "Leaves the game once played, and counts for no current at the end",
+  surefoot: "Hills and crags cost it no more than plain ground",
+  ownwood: "The wood its builds need is free and needs no source",
+  tohand: "The card it buys comes to your hand",
+};
+
+/**
  * Boost cost: "" = no boost, "D2" = discard exactly 2, "D" = scalar (any number),
- * "XD" = discard one card of that colour (XD dig, XB build, XC buy, XE earn, XS special).
+ * "XD" = discard one card of that colour (XD dig, XB build, XC buy, XE earn, XS special),
+ * "P2" = not a boost: name up to two other cards in hand and play them together
+ * (their base lines only); the rest of the hand is discarded.
  */
 export function parseBoostCost(text, errors = []) {
   const t = (text || "").trim();
@@ -62,6 +75,8 @@ export function parseBoostCost(text, errors = []) {
   if (m) return { kind: "threshold", n: Number(m[1]) };
   const x = t.match(/^X([DBCES])$/);
   if (x) return { kind: "colour", n: 1, role: ROLE_LETTER[x[1]] };
+  const p = t.match(/^P(\d+)$/);
+  if (p) return { kind: "pair", n: Number(p[1]) };
   errors.push(`unrecognised boost cost '${t}'`);
   return { kind: "none", n: 0 };
 }
@@ -87,6 +102,10 @@ export function cardDef(row) {
     // "inland" or "any". Blank: the card only extends the network.
     digAnywhere: (row.dig_anywhere || "").trim().toLowerCase(),
   };
+  // Only cards that have one carry the field, so older card lists read as before.
+  const abilities = (row.ability || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (abilities.length) def.abilities = abilities;
+  for (const a of abilities) if (!ABILITIES[a]) errors.push(`unknown ability '${a}'`);
   if (!["", "coastal", "inland", "any"].includes(def.digAnywhere)) {
     errors.push(`dig_anywhere '${row.dig_anywhere}' must be coastal, inland, any or blank`);
   }
@@ -112,6 +131,7 @@ export function legalDiscards(def, discardDefs) {
   const bc = def.boostCost;
   if (bc.kind === "threshold") return n === bc.n;
   if (bc.kind === "colour") return n === 1 && discardDefs[0].role === bc.role;
+  if (bc.kind === "pair") return n <= bc.n && discardDefs.every((x) => x.boostCost.kind !== "pair");
   return bc.kind === "scalar";
 }
 
@@ -120,6 +140,7 @@ export function legalDiscardCount(def, discards) {
   if (discards === 0) return true;
   const bc = def.boostCost;
   if (bc.kind === "threshold" || bc.kind === "colour") return discards === bc.n;
+  if (bc.kind === "pair") return discards <= bc.n;
   return bc.kind === "scalar";
 }
 

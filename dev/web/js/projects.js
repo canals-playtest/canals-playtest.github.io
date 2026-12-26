@@ -61,6 +61,10 @@ export function sampleWorld(st, me, memory, seed) {
   const g = E.cloneState(st, seed);
   const rnd = makeRng(seed ^ 0x9e3779b9);
   const expert = memory === "expert";
+  // Commitments (rule commit): once turned up everyone knows them, so those
+  // cards stay in their hands; before that nobody knows another's.
+  const shown = st.commits && st.order ? st.commits : null;
+  if (st.commits && !st.order) g.commits = st.commits.map((c, i) => (i === me ? c : c === null ? null : false));
   g.players.forEach((p, i) => {
     if (i === me) {
       if (memory === "novice") {
@@ -76,6 +80,11 @@ export function sampleWorld(st, me, memory, seed) {
     } else {
       const d = p.draw.length, all = shuffle([...p.hand, ...p.draw, ...p.discard], rnd);
       p.hand = all.slice(0, n); p.draw = all.slice(n, n + d); p.discard = all.slice(n + d);
+    }
+    const card = shown?.[i]?.uid;
+    if (card !== undefined && st.players[i].hand.includes(card) && !p.hand.includes(card)) {
+      const pile = p.draw.includes(card) ? p.draw : p.discard;
+      pile[pile.indexOf(card)] = p.hand[0]; p.hand[0] = card;
     }
   });
   // The market decks. An expert knows what is left and shuffles within each tier.
@@ -1082,6 +1091,7 @@ export class ProjectBot {
   }
 
   playTurn(st) {
+    if (E.dialsOn(st) && ["commit", "choose"].includes(st.turn?.phase)) return this.playDial(st);
     if (st.turn?.phase !== "choose" || !E.currentPlayer(st).hand.length) return greedyTurn(st);
     const me = st.current;
     this.seat = me;
@@ -1147,6 +1157,18 @@ export class ProjectBot {
       for (const key of [this.startLeaning, `${this.startLeaning}|${this.key}`]) addStat(own.leanings[key] ||= stat(), R);
     }
     return lessons;
+  }
+
+  /** Under the rule commit "dial": think before committing, as if it were the turn; then keep to it, still steered. */
+  playDial(st) {
+    const me = (this.seat = st.current);
+    if (!E.currentPlayer(st).hand.length) return greedyTurn(st);
+    if (st.turn.phase === "commit") {
+      const view = E.asIfTurn(st, me), reasons = this.reasons(view, me);
+      if (reasons.length) this.plan(view, me, reasons);
+      this.observe(view, me);
+    }
+    return greedyTurn(st, null, this.o.steerOff ? null : steer(st, me, this.projects, this.o, this.leaning, this.cardWorth(st)), { fast: true });
   }
 
   /** The plan log in sentences, for a report. */

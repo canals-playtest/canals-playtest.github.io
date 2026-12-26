@@ -32,7 +32,7 @@ const DECK_FADE = 12;
 export function deckWorth(st, p) {
   if (!DECK_VP) return 0;
   let cost = 0;
-  for (const u of E.ownedCards(p)) cost += E.def(st, u).cost || 0;
+  for (const u of E.ownedCards(p)) cost += E.keepWorth(E.def(st, u));
   return DECK_VP * cost * Math.min(1, E.roundsLeft(st) / DECK_FADE);
 }   // a banked pearl: at least its cash, more as half an action
 // A dig not linked to the sea: its hexes are credited as if about to open, so
@@ -245,6 +245,7 @@ function touched(s, pi, link) {
 /** Discard counts (or a colour) that could pay this card's boost; 0 is no boost. */
 function boostOptions(s, uid, rest) {
   const d = E.def(s, uid), bc = d.boostCost;
+  if (bc.kind === "pair") return rest.some((u) => E.def(s, u).boostCost.kind !== "pair") ? ["pair"] : [0];
   if (bc.kind === "none" || !d.boost.length) return [0];
   if (bc.kind === "threshold") return rest.length >= bc.n ? [0, bc.n] : [0];
   if (bc.kind === "scalar") return [0, ...rest.map((_, i) => i + 1)];
@@ -335,6 +336,11 @@ export class SearchBot {
 
   pickDiscards(st, played, opt) {
     const weight = E.cardWeights(st);
+    // Two cards at once: the two most promising plays in the rest of the hand, an Earn card first.
+    if (opt === "pair") {
+      return E.currentPlayer(st).hand.filter((u) => u !== played && E.def(st, u).boostCost.kind !== "pair")
+        .map((u) => [u, this.prior(st, { uid: u, opt: 0 })]).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([u]) => u);
+    }
     const pool = E.currentPlayer(st).hand.filter((u) => u !== played && (typeof opt !== "string" || E.def(st, u).role === opt));
     pool.sort((a, b) => this.cardValue(st, a, weight) - this.cardValue(st, b, weight));
     return pool.slice(0, typeof opt === "string" ? 1 : opt);
@@ -569,6 +575,11 @@ export class SearchBot {
       return -1.6 + 2.2 * broke - 0.25 * this.cardValue(st, move.uid);
     }
     const d = E.def(st, move.uid);
+    if (move.opt === "pair") {        // two plays in one turn: the better one, and most of the other
+      const vs = this.pickDiscards(st, move.uid, "pair").map((u) => this.prior(st, { uid: u, opt: 0 })).sort((a, b) => b - a);
+      return vs[0] + (vs.length > 1 ? Math.max(0, 0.7 * vs[1]) : 0);
+    }
+    if (d.boostCost.kind === "pair") return -6;   // played alone it does nothing
     let v = appetite(this.s, d.role) * 2;
     // Playing an action you cannot pay for wastes the turn outright.
     if (d.role === "dig") {
@@ -660,6 +671,7 @@ export class SearchBot {
   playTurn(st) {
     if (st.turn?.phase === "harbour") return E.chooseHarbour(st, E.bestHarbour(st, this.rng));
     if (st.turn?.phase === "startTech") return E.chooseStartTech(st, E.bestStartTech(st, this.rng, this.startPrefer || null));
+    if (E.dialsOn(st)) throw new Error("the search bots have not been taught to commit (rule commit); use greedy, greedy-guess, projects or random");
     if (!E.currentPlayer(st).hand.length) return E.pass(st);
     const m = this.choose(st);
     this.seat = st.current;

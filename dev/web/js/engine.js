@@ -446,7 +446,7 @@ export function createGame(data, config = {}) {
  * theirs; its token goes back in the box. No two players the same.
  */
 function beginTechDraft(state) {
-  if (!state.config.startingTech || !state.tech) { state.current = 0; startTurn(state); return; }
+  if (!state.config.startingTech || !state.tech) { state.current = 0; beginRound(state); return; }
   state.draft = { order: state.players.map((_, i) => i), tech: true };
   state.current = 0;
   state.turn = { phase: "startTech", pool: {}, actions: [], discards: [] };
@@ -470,7 +470,7 @@ export function chooseStartTech(state, slotId) {
   p.income += inc;
   log(state, `${p.name} starts with ${x.name} (${x.sector}): ${x.text}${inc ? ` +${inc} income.` : ""}`);
   const next = state.draft.order[state.draft.order.indexOf(state.current) + 1];
-  if (next === undefined) { state.draft = null; state.current = 0; startTurn(state); }
+  if (next === undefined) { state.draft = null; state.current = 0; beginRound(state); }
   else state.current = next;
   return OK;
 }
@@ -529,6 +529,7 @@ export function cloneState(state, rng) {
   const deep = structuredClone({ dug: state.dug, buildings: state.buildings, claimed: state.claimed, cubes: state.cubes,
     supply: state.supply, crossings: state.crossings, tokenClaimed: state.tokenClaimed, capstones: state.capstones || {}, prizes: state.prizes || {}, players: state.players, market: state.market, trash: state.trash, turn: state.turn, wear: state.wear || {} });
   Object.assign(c, deep);
+  if (state.commits) c.commits = [...state.commits];
   if (rng !== undefined) c.rng = (rng >>> 0) || 1;
   return c;
 }
@@ -782,6 +783,98 @@ function startTurn(state) {
   state.turn = { phase: "choose", played: null, discards: [], pool: {}, actions: [] };
 }
 
+// --------------------------------------------------------------------------- //
+// Committing with a dial (rule commit "dial", docs/length-and-dials.md 3).
+// state.commits: for each seat false (still to choose), null (nothing in hand),
+// or { uid, n } or { uid, paw: true }. Unseen until all are in; then state.order
+// holds the seats in the order they act, and state.orderAt where the round is.
+// --------------------------------------------------------------------------- //
+
+export const dialsOn = (state) => state.config.commit === "dial";
+const playsTwo = (d) => d.boostCost.kind === "pair";
+
+/** A new round: everyone commits, if the rule is on; else the first seat's turn. */
+function beginRound(state) {
+  if (!dialsOn(state)) { startTurn(state); return; }
+  state.lead ??= 0;
+  state.commits = state.players.map((p) => (p.hand.length ? false : null));
+  state.order = null; state.orderAt = 0;
+  const first = state.commits.indexOf(false);
+  if (first < 0) { turnUp(state); return; }
+  state.current = first;
+  state.turn = { phase: "commit", played: null, discards: [], pool: {}, actions: [] };
+}
+
+/** Whether a seat may commit to this now. Any seat still to choose may, in any order. */
+export function canCommit(state, c, seat = state.current) {
+  const p = state.players[seat];
+  if (state.over || state.turn?.phase !== "commit") return fail("not committing");
+  if (!p || state.commits[seat] !== false) return fail("already committed");
+  if (!p.hand.includes(c?.uid)) return fail("card not in hand");
+  if (c.paw) return state.config.forageOne > 0 ? OK : fail("no foraging");
+  if (!Number.isInteger(c.n) || c.n < 0 || c.n >= p.hand.length) return fail(`the dial goes from 0 to ${p.hand.length - 1}`);
+  if (playsTwo(def(state, c.uid)) && c.n) return fail("a card that plays two others is committed with the dial at 0");
+  return OK;
+}
+
+/** Commit a seat (the first still to choose, unless named): { uid, n } or { uid, paw: true }. The last one turns them all up. */
+export function commit(state, c, seat = state.current) {
+  const ok = canCommit(state, c, seat);
+  if (!ok.ok) return ok;
+  state.commits[seat] = c.paw ? { uid: c.uid, paw: true } : { uid: c.uid, n: c.n };
+  const next = state.commits.indexOf(false);
+  if (next < 0) turnUp(state); else state.current = next;
+  return OK;
+}
+
+/** Take a commitment back, while somebody is still choosing. */
+export function withdraw(state, seat) {
+  if (state.over || state.turn?.phase !== "commit") return fail("the cards are turned up");
+  if (!state.commits[seat]) return fail("nothing to take back");
+  state.commits[seat] = false;
+  state.current = state.commits.indexOf(false);
+  return OK;
+}
+
+/** All the commitments are in: turn them up, and set the order of the round. */
+export function turnUp(state, commits = state.commits) {
+  const n = state.players.length, from = (i) => (i - state.lead + n) % n, dial = (i) => commits[i]?.n || 0;
+  state.commits = commits;
+  state.order = state.players.map((_, i) => i).sort((a, b) => (state.config.commitOrder === "table" ? 0 : dial(a) - dial(b)) || from(a) - from(b));
+  state.orderAt = 0;
+  state.current = state.order[0];
+  log(state, `Turned up: ${state.order.map((i) => `${state.players[i].name} ${!commits[i] ? "nothing" : `${displayName(def(state, commits[i].uid))} (${commits[i].paw ? "forage" : commits[i].n})`}`).join(", ")}.`);
+  startTurn(state);
+}
+
+/** What the player on turn is held to, or null. A second card (Second wind) is free. */
+export const heldTo = (state) => (dialsOn(state) && state.order && ["choose", "resolve"].includes(state.turn?.phase) && !state.turn.secondWind ? state.commits[state.current] || null : null);
+
+/** Second thoughts: for 1 pearl, turn your dial by one before you play. The order stands. */
+export function turnDial(state, by) {
+  const c = heldTo(state), p = currentPlayer(state);
+  if (state.turn?.phase !== "choose" || !c || c.paw) return fail("no dial to turn");
+  if (state.turn.dialTurned) return fail("once a turn");
+  if (playsTwo(def(state, c.uid))) return fail("this card has no discards");
+  if (![1, -1].includes(by) || c.n + by < 0 || c.n + by >= p.hand.length) return fail("the dial does not go there");
+  if ((p.pearls || 0) < 1) return fail("needs a pearl");
+  p.pearls--; p.stats.pearlsSpent = (p.stats.pearlsSpent || 0) + 1; p.stats.dialsTurned = (p.stats.dialsTurned || 0) + 1;
+  state.commits = state.commits.map((x, i) => (i === state.current ? { ...c, n: c.n + by } : x));
+  state.turn.dialTurned = true;
+  log(state, `${p.name} spends a pearl to turn the dial to ${c.n + by}.`);
+  return OK;
+}
+
+/** A copy in which it is seat i's turn now with nothing committed: what a player weighs when committing. */
+export function asIfTurn(state, i, rng) {
+  const c = cloneState(state, rng);
+  c.config = { ...c.config, commit: "off" };
+  c.commits = c.order = undefined;
+  c.current = i;
+  startTurn(c);
+  return c;
+}
+
 function gain(p, n) { p.money += n; p.stats.earned += n; }
 
 /** Earn: collect your income (settled), or N flat money under the passive-income alternative. */
@@ -850,33 +943,59 @@ export function playCard(state, uid, discardUids = [], board = null) {
   if (discardUids.includes(uid) || new Set(discardUids).size !== discardUids.length) return fail("bad discards");
   if (!discardUids.every((u) => p.hand.includes(u))) return fail("discard not in hand");
   const d = def(state, uid);
+  // Held to a commitment: that card, and that many discards. They need not pay
+  // the boost: then they are simply discarded.
+  const held = heldTo(state);
+  if (held) {
+    if (held.paw) return fail("you set the dial to forage");
+    if (uid !== held.uid) return fail("you committed to another card");
+    if (d.boostCost.kind !== "pair" && discardUids.length !== held.n) return fail(`your dial says ${held.n}`);
+  }
+  const wasted = !!held && !board && !legalDiscards(d, discardUids.map((u) => def(state, u))) && d.boostCost.kind !== "pair";
   if (board) {
     if (!boardBoosts(state, state.current, d).includes(board)) return fail(`no ${board} board boost for this card`);
     if (!boardBoostOk(state, board, discardUids.map((u) => def(state, u)))) return fail(`${board}: ${BOARD_BOOSTS[board].text}`);
-  } else if (!legalDiscards(d, discardUids.map((u) => def(state, u)))) {
+  } else if (!wasted && !legalDiscards(d, discardUids.map((u) => def(state, u)))) {
     return fail(`${d.boostCostText || "no boost"}: those discards don't pay it`);
   }
 
-  // As sim/rules.py: the played card goes straight to the discard pile.
-  p.hand = p.hand.filter((u) => u !== uid && !discardUids.includes(u));
-  p.discard.push(uid, ...discardUids);
+  // A card that plays two others (boost cost "P2"): they are played with it, by
+  // their base lines, and what is left of the hand is discarded.
+  const pair = !board && d.boostCost.kind === "pair" && discardUids.length ? discardUids : null;
+  const playing = pair ? [uid, ...pair] : [uid];
+  const rest = pair ? p.hand.filter((u) => !playing.includes(u)) : discardUids;
+
+  // As sim/rules.py: the played card goes straight to the discard pile. One
+  // that lives a day (ability "oneday") goes out of the game.
+  p.hand = p.hand.filter((u) => !playing.includes(u) && !rest.includes(u));
+  for (const u of playing) (def(state, u).abilities?.includes("oneday") ? state.trash : p.discard).push(u);
+  p.discard.push(...rest);
 
   t.phase = "resolve";
   t.played = uid;
-  t.digAnywhere = d.digAnywhere || "";
+  // Two cards at once are one turn: what either may do holds for the whole of it.
+  const acting = pair ? pair.map((u) => def(state, u)) : [d];
+  const diggers = acting.filter((x) => x.base.some((e) => e.kind === "dig"));
+  const where = [...new Set(acting.map((x) => x.digAnywhere).filter(Boolean))];
+  t.digAnywhere = where.length > 1 ? "any" : where[0] || "";
+  const abilities = [...new Set(acting.flatMap((x) => x.abilities || []))];
+  if (abilities.length) t.abilities = abilities; else delete t.abilities;
+  if (pair) t.together = pair; else delete t.together;
   // Own harbours: a starting card's digs extend only its player's own canals.
   // Sluice (technology): your starting cards join anyone's canals.
   // The second tide lifts it for everyone (rule tidesLiftStarters).
   const lifted = state.config.tidesLiftStarters && state.config.tides && state.tide >= 2;
-  t.ownOnly = state.harbours?.length && d.deck === "starting" && !lifted && !hasTech(state, state.current, "sluice") ? state.current : -1;
-  t.starter = d.deck === "starting";
-  t.discards = discardUids;
+  const kin = pair && diggers.length ? diggers.every((x) => x.deck === "starting") : d.deck === "starting";
+  t.ownOnly = state.harbours?.length && kin && !lifted && !hasTech(state, state.current, "sluice") ? state.current : -1;
+  t.starter = kin;
+  t.discards = rest;
   // Second wind (technology): a second card adds to what is left of the first's pool.
   const carry = t.secondWind ? t.pool : null;
   t.secondWind = false;
   t.pool = NEW_POOL();
   if (carry) for (const [k, n] of Object.entries(carry)) t.pool[k] = (t.pool[k] || 0) + n;
-  const fx = board ? { ...resolveEffects(d, 0) } : resolveEffects(d, discardUids.length);
+  const fx = board ? { ...resolveEffects(d, 0) } : pair ? {} : resolveEffects(d, wasted ? 0 : discardUids.length);
+  if (pair) for (const x of acting) for (const [k, n] of Object.entries(resolveEffects(x, 0))) fx[k] = (fx[k] || 0) + n;
   if (board) {
     const x = BOARD_BOOSTS[board];
     for (const [k, n] of Object.entries(x.fx)) fx[k] = (fx[k] || 0) + n * (x.perCard ? discardUids.length : 1);
@@ -885,8 +1004,10 @@ export function playCard(state, uid, discardUids = [], board = null) {
   t.effects = fx;
   p.stats.turns++;
   p.stats.playedByRole[d.role] = (p.stats.playedByRole[d.role] || 0) + 1;
-  if (discardUids.length) { p.stats.boosted++; p.stats.discarded += discardUids.length; }
-  log(state, `${p.name} plays ${displayName(d)}${discardUids.length ? ` discarding ${discardUids.length}` : ""}${board ? ` (board boost: ${techName(state, board)})` : ""}.`);
+  if (pair) { for (const x of acting) p.stats.playedByRole[x.role] = (p.stats.playedByRole[x.role] || 0) + 1; p.stats.discarded += rest.length; }
+  else if (wasted) { p.stats.wastedDials = (p.stats.wastedDials || 0) + 1; p.stats.discarded += rest.length; }
+  else if (rest.length) { p.stats.boosted++; p.stats.discarded += rest.length; }
+  log(state, `${p.name} plays ${displayName(d)}${pair ? `, and with it ${acting.map(displayName).join(" and ")}` : ""}${rest.length ? ` discarding ${rest.length}` : ""}${board ? ` (board boost: ${techName(state, board)})` : ""}.`);
   applyEffects(state, p, fx);
   return OK;
 }
@@ -1019,6 +1140,13 @@ export function digCost(state, ek, pi = state.current) {
     const e = state.board.edges[ek], b = state.board;
     const dig = (h) => Math.max(0, b.terrain[h.terrain].digCost + (h.feature === "hills" ? 0 : b.features?.[h.feature]?.digMod || 0));
     cost = Math.max(dig(b.hexes[e.a]), dig(b.hexes[e.b]));
+  }
+  // Sure-footed (card ability): hills and crags cost no more than the ground beside them.
+  if (pi === state.current && state.turn?.abilities?.includes("surefoot")) {
+    const e = state.board.edges[ek], b = state.board;
+    const plain = [e.a, e.b].map((k) => b.hexes[k]).filter((h) => !b.terrain[h.terrain].wall)
+      .map((h) => Math.max(0, b.terrain[h.terrain].digCost + Math.min(0, b.features?.[h.feature]?.digMod || 0)));
+    if (plain.length) cost = Math.min(cost, Math.max(...plain));
   }
   if (pi === state.current && (state.turn?.pool?.freeDig || 0) > 0) return 0;   // a Burrow's free dig
   let c = Math.max(0, cost - (state.turn?.pool?.digDiscount || 0) - camp);
@@ -1360,7 +1488,10 @@ export function buildPrice(state, hk, typeId, pi = state.current, haul = undefin
     // A discount comes off the build, never the tolls and fees others are owed.
     const routes = haul?.tolls && haul.pi === pi ? haul : tollRoutes(state, linkedNetwork(state), pi);
     const picks = [];
+    const ownWood = pi === state.current && state.turn?.abilities?.includes("ownwood");
     for (const r of bt.needs) {
+      // Its own timber (card ability): the wood comes with the animal.
+      if (r === "wood" && ownWood) { picks.push({ resource: r, kind: "own", edges: [], owed: {}, fee: 0, bank: 0, tolls: 0, cost: 0 }); continue; }
       let best = routes.best(r, hk);
       const capL = cfg.sourceLoads || 0;
       if (capL && best && r !== "clay") {
@@ -1547,7 +1678,7 @@ export function build(state, hk, typeId, slotId = undefined) {
     extras.push(bt.extracts ? `${bt.yield} ${h.material} on the hex` : `the ${TERRAIN_WORD[h.material]} is used up`);
   }
   if (bt.freeDig) { t.pool.dig = (t.pool.dig || 0) + bt.freeDig; t.pool.freeDig = (t.pool.freeDig || 0) + bt.freeDig; }
-  t.actions.push({ type: "build", hex: hk, building: bt.id, cost, cubes: price.picks.length ? price.picks.map((x) => `${x.resource}:${x.from}`) : undefined });
+  t.actions.push({ type: "build", hex: hk, building: bt.id, cost, cubes: price.picks.length ? price.picks.map((x) => `${x.resource}:${x.from ?? "own"}`) : undefined });
   log(state, `${p.name} builds ${state.buildingTypes.length > 1 ? `a ${bt.name} ` : ""}on ${hk} for ${cost} (${extras.join(", ")}).`);
   checkPrizes(state);
   return OK;
@@ -1591,6 +1722,7 @@ export const TERRAIN_WORD = { clay: "clay bed", wood: "forest", stone: "mountain
 /** "wood from 5,3: 2 edges, 1 to Ana" / "clay imported at 2 via the harbour: 3 edges" — logs and tooltips. */
 export function cubeNote(state, x) {
   if (Array.isArray(x.edges)) {   // hauling "tolls"
+    if (x.kind === "own") return `${x.resource} of its own, free`;
     const parts = [];
     if (x.fee && x.owner !== undefined) parts.push(`${x.fee} to ${state.players[x.owner].name}`);
     for (const [o, n] of Object.entries(x.owed || {})) parts.push(`${n} toll${n === 1 ? "" : "s"} to ${state.players[o].name}`);
@@ -1631,6 +1763,7 @@ export function buyCost(state, uid) {
 export function topCost(state) {
   const c = state.config.buyOnTopCost;
   if (c === undefined || c === null || c < 0) return null;
+  if (state.turn?.abilities?.includes("tohand")) return null;   // it is coming to your hand
   return state.turn?.pool?.freeTop ? 0 : c;
 }
 
@@ -1655,14 +1788,15 @@ export function buy(state, slot, top = false) {
   const cost = buyCost(state, uid) + extra;
   t.pool.buy--;
   p.money -= cost; p.stats.spent += cost; p.stats.buys++;
-  if (top) { p.draw.push(uid); p.stats.onTop = (p.stats.onTop || 0) + 1; } else p.discard.push(uid);
+  const toHand = !!t.abilities?.includes("tohand");   // card ability: it comes to your hand
+  if (top) { p.draw.push(uid); p.stats.onTop = (p.stats.onTop || 0) + 1; } else (toHand ? p.hand : p.discard).push(uid);
   if (slot < m.display.length) { m.display.splice(slot, 1); m.bought.coastal = true; }
   else if (slot < m.display.length + m.inlandDisplay.length) { m.inlandDisplay.splice(slot - m.display.length, 1); m.bought.inland = true; }
   else p.reserved.splice(slot - m.display.length - m.inlandDisplay.length, 1);
   restock(state);
   checkTides(state);
   t.actions.push({ type: "buy", card: d.id, cost, ...(top ? { top: true } : {}) });
-  log(state, `${p.name} buys ${displayName(d)} for ${cost}${top ? `, onto their draw pile (+${extra})` : ""}.`);
+  log(state, `${p.name} buys ${displayName(d)} for ${cost}${top ? `, onto their draw pile (+${extra})` : toHand ? ", to their hand" : ""}.`);
   return OK;
 }
 
@@ -1791,6 +1925,8 @@ export function canForage(state, uid) {
   const t = state.turn, p = currentPlayer(state), cfg = state.config;
   if (state.over || t?.phase !== "choose") return fail("not choosing a card");
   if (t.secondWind) return fail("play your second card");
+  const held = heldTo(state);   // committed: that card, or with the paw the whole hand
+  if (held && uid !== held.uid && !(held.paw && uid === "hand")) return fail(held.paw ? "forage with the card you committed, or your whole hand" : "you may forage only with the card you committed");
   if (uid === "hand") return cfg.forageHand > 0 && p.hand.length ? OK : fail("no foraging with the whole hand");
   if (!(cfg.forageOne > 0)) return fail("no foraging");
   return p.hand.includes(uid) ? OK : fail("card not in hand");
@@ -1855,8 +1991,10 @@ export function endTurn(state) {
       Object.entries(t.pool).filter(([k, v]) => v > 0 && ["dig", "build", "buy"].includes(k))),
   });
   state.turnNumber++;
-  state.current = (state.current + 1) % state.players.length;
-  if (state.current === 0) {
+  const dials = dialsOn(state) && !!state.order;
+  if (dials) state.current = state.order[++state.orderAt] ?? 0;
+  else state.current = (state.current + 1) % state.players.length;
+  if (dials ? state.orderAt >= state.order.length : state.current === 0) {
     endRound(state);
     if (state.over) {
       state.turn = { phase: "over", pool: {}, actions: [], discards: [] };
@@ -1865,6 +2003,9 @@ export function endTurn(state) {
     }
     state.round++;
     if (state.config.incomeMode === "round") for (const pl of state.players) gain(pl, pl.income);
+    if (dials) state.lead = (state.lead + 1) % state.players.length;
+    beginRound(state);
+    return OK;
   }
   startTurn(state);
   return OK;
@@ -1949,8 +2090,12 @@ export function cardWeights(state) {
     const [k, v] = part.split("=");
     if (v !== undefined) w[k.trim().toLowerCase()] = Number(v);
   }
-  return (d) => w[String(d.deck).toLowerCase()] ?? w[deckFamily(d.deck)] ?? 1;
+  // A card that lives a day (ability "oneday") counts for nothing, played or not.
+  return (d) => (d.abilities?.includes("oneday") ? 0 : w[String(d.deck).toLowerCase()] ?? w[deckFamily(d.deck)] ?? 1);
 }
+
+/** What keeping a card is worth to a computer player, near its price; half for one that is played only once. */
+export const keepWorth = (d) => (d.abilities?.includes("oneday") ? 0.5 : 1) * (d.cost || 0);
 
 export function ownedCards(p) { return [...p.draw, ...p.hand, ...p.discard, ...p.play]; }
 

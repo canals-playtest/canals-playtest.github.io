@@ -227,7 +227,13 @@ export function rulesView(game, extra = {}) {
 
     // ---------------------------------------------------------------- a turn
     sec("turn",
-      h("p", {}, "Players take turns in seat order. On your turn:"),
+      c.commit === "dial" ? h("div", { class: "box" }, h("p", {}, h("b", {}, "First, everyone chooses at once. "),
+        "In secret, choose the card you will play and set your dial to the number of other cards you will discard with it, or to the paw to forage. When all are ready the cards are turned up together."),
+        h("ul", {},
+          h("li", {}, c.commitOrder === "table" ? "Families act round the table from the lead marker, which passes each round." : "The lowest dial acts first (the paw counts as 0). Ties go round the table from the lead marker, which passes each round."),
+          h("li", {}, "On your turn you must play that card and discard exactly that many. Which cards you discard, and where you dig, build or buy, you choose then. Discards that do not pay the boost buy nothing."),
+          h("li", {}, "If the card is no use to you now, forage with it instead. Or pay 1 pearl to turn your dial by one."))) : null,
+      h("p", {}, c.commit === "dial" ? "Then families act one by one. On your turn:" : "Players take turns in seat order. On your turn:"),
       h("ol", {},
         h("li", {}, h("b", {}, "Play one card"), " from your hand.",
           c.forageOne > 0 || c.forageHand > 0 ? [" Or ", h("b", {}, "forage"), ": ",

@@ -4,7 +4,7 @@
 // masteries, currents) over the engine's (key tiles, keys, Reach, Special,
 // the technology board, capstones, lanes). Rules and ids are unchanged: this
 // is presentation only.
-import { parseEffects } from "./notation.js";
+import { parseEffects, ABILITIES } from "./notation.js";
 
 // --------------------------------------------------------------------------- //
 // Vocabulary
@@ -84,11 +84,16 @@ export function boostCostWords(d) {
   const bc = d.boostCost;
   if (!bc || bc.kind === "none") return "";
   if (bc.kind === "scalar") return "Discard any number";
+  if (bc.kind === "pair") return `Choose ${bc.n === 2 ? "two" : bc.n} other cards in your hand`;
   if (bc.kind === "colour") return `Discard ${bc.role === "earn" ? "an" : "a"} ${ROLE_WORD[bc.role]} card`;
   return `Discard ${plural(bc.n, "card")}`;
 }
 
+/** What a card may do that no code says, as sentences. */
+export const abilityWords = (d) => (d.abilities || []).map((a) => ABILITIES[a]).filter(Boolean);
+
 export function boostWords(d) {
+  if (d.boostCost?.kind === "pair") return "play both at once, without their boosts; discard the rest of your hand";
   const fx = d.boost || parseEffects(d.boostText);
   return fx.map((e) => phrase(e, false)).join(", ");
 }
@@ -119,6 +124,7 @@ const ANIMAL = {
   Puffin: "🐧", Gannet: "🕊", Dipper: "🐦",
   Marmot: "🦫", "Mole Cricket": "🦗", "Wood Ant": "🐜", Weaver: "🐦", Rook: "🐦", Chipmunk: "🐿",
   Hedgehog: "🦔", "Golden Eagle": "🦅", Elk: "🦌", Lynx: "🐈",
+  Hare: "🐇", Mayfly: "🦟", Goat: "🐐", "Carpenter Bee": "🐝", "Roe Deer": "🦌", Swift: "🐦",
 };
 export const animalGlyph = (name) => ANIMAL[name] || null;
 
