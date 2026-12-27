@@ -252,6 +252,7 @@ function boostOptions(s, uid, rest) {
   if (bc.kind === "threshold") return rest.length >= bc.n ? [0, bc.n] : [0];
   if (bc.kind === "scalar") return [0, ...rest.map((_, i) => i + 1)];
   if (bc.kind === "colour") return rest.some((u) => hasColour(E.def(s, u), bc.role)) ? [0, bc.role] : [0];
+  if (bc.kind === "friend") return rest.some((u) => E.def(s, u).kind === bc.of) ? [0, bc.of] : [0];
   return [0];
 }
 
@@ -343,7 +344,7 @@ export class SearchBot {
       return E.currentPlayer(st).hand.filter((u) => u !== played && E.def(st, u).boostCost.kind !== "pair")
         .map((u) => [u, this.prior(st, { uid: u, opt: 0 })]).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([u]) => u);
     }
-    const pool = E.currentPlayer(st).hand.filter((u) => u !== played && (typeof opt !== "string" || hasColour(E.def(st, u), opt)));
+    const pool = E.currentPlayer(st).hand.filter((u) => u !== played && (typeof opt !== "string" || hasColour(E.def(st, u), opt) || E.def(st, u).kind === opt));
     // Least wanted first; one that lends, or that the boost counts, sooner.
     const boost = E.def(st, played).boost, cost = (u) => {
       const x = E.def(st, u);
@@ -444,7 +445,8 @@ export class SearchBot {
     const srcMemo = {};
     for (const [hk, h] of Object.entries(b.hexes)) {
       if (h.slots <= 0 || geo.water(hk)) continue;
-      if ((st.buildings[hk] || []).length >= h.slots && !E.hasTech(st, pi, "storey")) continue;
+      if ((st.buildings[hk] || []).length >= h.slots && !E.hasTech(st, pi, "storey") && !E.oldShell(st, hk)) continue;
+      const shell = E.oldShell(st, hk);   // Hermit crabs: what comes off to make room
       let baseV = 2 + (E.techOn(st) ? 0 : INCOME_VP * cfg.incomePerBuilding);
       if (h.isKey && !(st.buildings[hk] || []).some((x) => x.p === pi)) baseV += 3 * (0.5 + sl.special) * E.villageKeys(st, hk);
       for (const bt of st.buildingTypes) {
@@ -465,8 +467,10 @@ export class SearchBot {
         if (bt.digDiscount) v += 2 * bt.digDiscount * left * (0.5 + sl.dig);
         if (bt.handSize) v += 6 * bt.handSize * left;
         if (bt.port && cfg.materials) v += (0.5 + 0.5 * left) * Math.min(4, Math.max(0, (geo.depth[hk] ?? 2) - 2));
+        if (shell) v += E.OLD_SHELL * (0.4 + sl.hoard) - E.buildingVP(st, hk, shell);
         v -= cost * (0.4 + sl.hoard);
         v += this.rng() * 0.4;
+        if (shell && v <= 0) continue;   // not worth giving up a building for
         if (k) ranked.push([[hk, bt.id], v]);
         if (v > bestV) { best = [hk, bt.id]; bestV = v; }
       }

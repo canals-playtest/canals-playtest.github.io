@@ -305,6 +305,10 @@
       "value": "dial", "status": "alternative",
       "note": "With commit \"dial\": who acts first. \"dial\": the lowest number of discards, ties from the lead marker, which passes each round. \"table\": from the lead marker round the table"
     },
+    "families": {
+      "value": "off", "status": "alternative",
+      "note": "Each player leads a family of its own, dealt at random. \"traits\": each has a trait. \"elders\": and an Elder, in place of one starting card, that grows with the tides (cards/families.csv). Four families, so 2 to 4 players. docs/species-and-cards.md 6 and 17"
+    },
     "forageOne": {
       "value": 2, "status": "assumed",
       "note": "Instead of playing a card, discard one face down for this much money; the turn ends with no pearl track progress. 0: not allowed. brainstorm-stage-3.md 6.3"

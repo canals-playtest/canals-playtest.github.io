@@ -153,9 +153,11 @@ export function renderBoard(svg, state, handlers) {
     if (canBuildAny && E.canBuild(state, h.key, handlers.buildType, undefined, handlers.buildSlot || undefined).ok) {
       poly.classList.add("target");
       const price = E.buildPrice(state, h.key, handlers.buildType, state.current, haul);
+      const shell = E.oldShell(state, h.key);   // Hermit crabs
       title.push(`click to build for ${price.total}${price.picks.length ? ` (${price.picks.map((x) => E.cubeNote(state, x)).join("; ")})` : ""}`);
       poly.dataset.info = [`Build a ${rename(state.buildingTypes.find((b) => b.id === handlers.buildType)?.name || "building")} in ${placeName(state, h.key)}: ${price.total} money`,
-        ...price.picks.map((x) => E.cubeNote(state, x)), h.isKey ? "a spring village: a friendship" : null].filter(Boolean).join("\n");
+        ...price.picks.map((x) => E.cubeNote(state, x)), h.isKey ? "a spring village: a friendship" : null,
+        shell ? `Your ${rename(E.btype(state, shell.type).name)} comes off to make room, for ${E.OLD_SHELL} money` : null].filter(Boolean).join("\n");
       poly.addEventListener("click", () => handlers.onBuild(h.key));
     }
     el("title", {}, poly).textContent = title.join("\n");
@@ -243,13 +245,13 @@ export function renderBoard(svg, state, handlers) {
       if (!stranded) el("line", { x1: x1 + (x2 - x1) * 0.18, y1: y1 + (y2 - y1) * 0.18, x2: x2 - (x2 - x1) * 0.18, y2: y2 - (y2 - y1) * 0.18, class: "canal-shine" }, gc);
       el("title", {}, l).textContent = `${state.players[owner].name}'s canal${stranded ? " (not yet linked to the sea)" : ""}`;
     } else if (canDigAny && E.canDig(state, e.key).ok) {
-      const cost = E.digCost(state, e.key);
+      const cost = E.digCost(state, e.key), swans = E.swanOwed(state, e.key).length ? ", 1 of it to the Swans" : "";
       // A land animal's dig away from the network: legal, but cut off until linked.
       const remote = !E.extendsNetwork(state, e.key, link);
       el("line", { x1, y1, x2, y2, class: "dig-hint" + (remote ? " remote" : "") }, gEdge);
       const hit = el("line", { x1, y1, x2, y2, class: "dig-target" }, gEdge);
-      hit.dataset.info = `Dig a canal by ${placeName(state, e.a)}: ${cost} money${remote ? "\nAway from the water: cut off until someone links it" : ""}`;
-      el("title", {}, hit).textContent = `dig here for ${cost}${remote ? " (away from the network: cut off until someone links it to the sea)" : ""}`;
+      hit.dataset.info = `Dig a canal by ${placeName(state, e.a)}: ${cost} money${swans}${remote ? "\nAway from the water: cut off until someone links it" : ""}`;
+      el("title", {}, hit).textContent = `dig here for ${cost}${swans}${remote ? " (away from the network: cut off until someone links it to the sea)" : ""}`;
       hit.addEventListener("click", () => handlers.onDig(e.key));
     }
   }

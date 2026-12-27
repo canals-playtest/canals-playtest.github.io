@@ -61,12 +61,13 @@ export function boostChoices(s, uid, rest) {
   const cheapest = [...rest].sort((a, b) => E.def(s, a).cost - E.def(s, b).cost);
   const out = [[]];
   // When it matters which cards go (one lends, or the boost counts a kind), every choice of designs.
-  if ((bc.kind === "threshold" || bc.kind === "scalar" || bc.kind === "colour") && (d.boost.some((e) => e.of) || rest.some((u) => E.def(s, u).lends))) {
+  if ((bc.kind === "threshold" || bc.kind === "scalar" || bc.kind === "colour" || bc.kind === "friend") && (d.boost.some((e) => e.of) || rest.some((u) => E.def(s, u).lends))) {
     return [[], ...choices(s, cheapest)].filter((ds) => legalDiscards(d, ds.map((u) => E.def(s, u))));
   }
   if (bc.kind === "threshold" && rest.length >= bc.n) out.push(cheapest.slice(0, bc.n));
   if (bc.kind === "scalar") for (let n = 1; n <= rest.length; n++) out.push(cheapest.slice(0, n));
   if (bc.kind === "colour") { const c = cheapest.find((u) => hasColour(E.def(s, u), bc.role)); if (c) out.push([c]); }
+  if (bc.kind === "friend") { const c = cheapest.find((u) => E.def(s, u).kind === bc.of); if (c) out.push([c]); }
   if (bc.kind === "pair") {          // two other cards at once: every pair of designs, or the one there is
     const seen = new Set();
     for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
@@ -355,11 +356,13 @@ function greedyActions(s, intent = null, fast = false) {
           const vp = E.buildingVP(s, hk, { p: s.current, type: bt.id });
           const wished = intent ? wish(hk, bt) : 0;
           if (keep && !wished && p.money - E.buildPrice(s, hk, bt.id, s.current, haul).total < keep) continue;
-          const sc = wished + (h.isKey && !(s.buildings[hk] || []).some((x) => x.p === s.current) ? Math.max(0.5, counts.special) * s.config.vpPerKey * E.villageKeys(s, hk) : 0) + 1.2 * vp * Math.max(0.5, counts.dig)
+          const shell = E.oldShell(s, hk);   // Hermit crabs: what comes off to make room
+          const sc = wished + (shell ? 0.8 * E.OLD_SHELL - 1.2 * E.buildingVP(s, hk, shell) * Math.max(0.5, counts.dig) : 0) + (h.isKey && !(s.buildings[hk] || []).some((x) => x.p === s.current) ? Math.max(0.5, counts.special) * s.config.vpPerKey * E.villageKeys(s, hk) : 0) + 1.2 * vp * Math.max(0.5, counts.dig)
             + 0.4 * (E.techOn(s) ? E.buildIncome(s, bt.id, E.pickSlot(s, s.current, bt.id)?.id) : s.config.incomePerBuilding + bt.income) * Math.min(left, 8)
             - (E.techOn(s) && E.pickSlot(s, s.current, bt.id)?.leap ? 1.5 : 0)
             + 0.8 * bt.moneyPerCanal * E.canalsAround(s, hk) - 0.8 * E.buildPrice(s, hk, bt.id, s.current, haul).total
             + typeExtras(s, hk, bt, left) + tokenValue(s, hk, Math.min(1, left / 12)) + 1.5 * (bt.freeDig || 0);
+          if (shell && sc <= 0) continue;   // not worth giving up a building for
           if (sc > bestScore) { bestScore = sc; best = intent ? [hk, bt.id, wishSlot(hk, bt)] : [hk, bt.id]; }
         }
       }

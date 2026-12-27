@@ -80,6 +80,7 @@ export const ABILITIES = {
   tohand: "The card it buys comes to your hand",
   fleeting: "Then it leaves the game: it is never in your deck",
   alone: "Works alone: the rest of your hand is discarded, and lends nothing",
+  elder: "Grows with each tide, and never leaves your deck",
 };
 
 /**
@@ -98,6 +99,7 @@ export function parseTells(text, errors = []) {
 /**
  * Boost cost: "" = no boost, "D2" = discard exactly 2, "D" = scalar (any number),
  * "XD" = discard one card of that colour (XD dig, XB build, XC buy, XE earn, XS special),
+ * "XFlock" = discard one card of that kind (docs/species-and-cards.md 6),
  * "P2" = not a boost: name up to two other cards in hand and play them together
  * (their base lines only); the rest of the hand is discarded.
  * "F2" = paid from the fair, not the hand: once played, send up to two animals
@@ -111,6 +113,8 @@ export function parseBoostCost(text, errors = []) {
   if (m) return { kind: "threshold", n: Number(m[1]) };
   const x = t.match(/^X([DBCES])$/);
   if (x) return { kind: "colour", n: 1, role: ROLE_LETTER[x[1]] };
+  const k = t.match(/^X([A-Z][a-z]+)$/);
+  if (k && KINDS[k[1].toLowerCase()]) return { kind: "friend", n: 1, of: k[1].toLowerCase() };
   const p = t.match(/^P(\d+)$/);
   if (p) return { kind: "pair", n: Number(p[1]) };
   const f = t.match(/^F(\d+)$/);
@@ -171,7 +175,7 @@ export function cardDef(row) {
 /** How many times the boost fires for a given number of discards (0 = inactive). */
 export function boostMultiplier(def, discards) {
   const bc = def.boostCost;
-  if (bc.kind === "threshold" || bc.kind === "colour") return discards === bc.n ? 1 : 0;
+  if (["threshold", "colour", "friend"].includes(bc.kind)) return discards === bc.n ? 1 : 0;
   if (bc.kind === "scalar") return discards;
   return 0;
 }
@@ -186,6 +190,7 @@ export function legalDiscards(def, discardDefs) {
   const bc = def.boostCost;
   if (bc.kind === "threshold") return n === bc.n;
   if (bc.kind === "colour") return n === 1 && hasColour(discardDefs[0], bc.role);
+  if (bc.kind === "friend") return n === 1 && discardDefs[0].kind === bc.of;
   if (bc.kind === "pair") return n <= bc.n && discardDefs.every((x) => x.boostCost.kind !== "pair");
   return bc.kind === "scalar";
 }
@@ -194,7 +199,7 @@ export function legalDiscards(def, discardDefs) {
 export function legalDiscardCount(def, discards) {
   if (discards === 0) return true;
   const bc = def.boostCost;
-  if (bc.kind === "threshold" || bc.kind === "colour") return discards === bc.n;
+  if (["threshold", "colour", "friend"].includes(bc.kind)) return discards === bc.n;
   if (bc.kind === "pair") return discards <= bc.n;
   return bc.kind === "scalar";
 }

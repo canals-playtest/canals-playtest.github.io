@@ -116,16 +116,30 @@ const CREST_BODY = {
   hedgehog: `<path d="M6 30 l1 -6 l-4 -2 l5 -3 l-2 -5 l6 0 l1 -6 l5 3 l4 -5 l3 5 l6 -2 l-1 6 l5 1 l-3 4 z" fill="#8a6a4f" ${o}/>
     <path d="M20 31 q-6 -11 6 -12 q8 1 9 8 q-3 4 -15 4 z" fill="#e8cfa6" ${o}/><circle cx="35" cy="27" r="1.6" fill="${INK}"/>`,
 };
+// A family's own head (engine FAMILIES), shown in place of the seat's when families are played.
+Object.assign(CREST_BODY, {
+  swans: `<path d="M12 40 q-1 -10 6 -14 q6 -4 2 -10 q-3 -5 2 -8 q6 -3 9 3 q2 5 -2 9 q-5 5 -2 10 q3 5 1 10 z" fill="#fbf7ec" ${o}/>
+    <path d="M30 11 q6 1 7 5 q-5 2 -9 -1 z" fill="#e58a2e" ${o}/><path d="M27 9.5 l4 1.5 l-2 4 z" fill="${INK}"/>`,
+  shrews: `<circle cx="11" cy="15" r="4.5" fill="#8f7f72" ${o}/><path d="M6 27 q0 -14 13 -14 q9 1 17 12 q1 3 -3 3.5 q-9 1 -13 6 q-14 2 -14 -7.5 z" fill="#8f7f72" ${o}/>
+    <path d="M12 33 q8 2 14 -5 q5 -1 7 0 q-9 1 -13 6 q-5 1 -8 -1 z" fill="#e9dfcf"/><circle cx="35.5" cy="25.5" r="2" fill="#d98c8c" ${thin}/><path d="M29 27 l-1 5 M26 28 l-3 4" ${thin} opacity=".7"/>`,
+  terrapins: `<path d="M2 40 q0 -15 12 -17 q10 -1 13 17 z" fill="#7a8b4a" ${o}/><path d="M7 38 q1 -9 7 -10 M15 24 l0 14 M21 38 q0 -7 -3 -11" fill="none" ${thin} opacity=".7"/>
+    <path d="M20 31 q-1 -16 9 -17 q8 0 8 7 q0 6 -7 7 q-3 2 -2 9 z" fill="#a9bf6b" ${o}/><path d="M31 25 q3 1 5.500 -1" fill="none" ${thin}/><path d="M24 17 q3 2 2 6" fill="none" stroke="#d1552f" stroke-width="1.8" stroke-linecap="round"/>`,
+  hermits: `<path d="M2 25 q0 -20 16 -20 q13 1 13 13 q-1 6 -7 8 l-16 4 z" fill="#e2c39a" ${o}/><path d="M18 22 q-8 0 -7 -7 q2 -5 7 -4 q4 2 2 6 q-2 2 -4 0" fill="none" ${o}/>
+    <path d="M8 34 q3 -9 16 -9 q12 1 12 9 q-2 6 -14 6 q-13 0 -14 -6 z" fill="#d9663f" ${o}/><path d="M23 26 l0 -5 M31 27 l1 -5" ${o}/>
+    <circle cx="23" cy="19" r="3.2" fill="#fff" ${thin}/><circle cx="32" cy="20" r="3.2" fill="#fff" ${thin}/><path d="M23 34 q4 3 8 0" fill="none" ${thin}/>`,
+});
 const EYES = {
+  swans: [[25, 12]], shrews: [[24, 21]], terrapins: [[31, 19]], hermits: [[23.5, 19], [32.5, 20]],
   hare: [[16, 23], [24, 23]], heron: [[25, 18]], duck: [[22, 19]], frog: [[13, 15.5], [27, 15.5]], hedgehog: [[29, 23]],
 };
 export const CRESTS = ["hare", "heron", "duck", "frog", "hedgehog"];
-for (const name of CRESTS) {
+const FAMILY_CRESTS = ["swans", "shrews", "terrapins", "hermits"];
+for (const name of [...CRESTS, ...FAMILY_CRESTS]) {
   const eyes = EYES[name].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.8" fill="${INK}"/><circle cx="${x + 0.6}" cy="${y - 0.6}" r=".6" fill="#fff"/>`).join("");
   SYMBOLS[`crest-${name}`] = `<circle cx="20" cy="20" r="18" fill="var(--pc,#888)" ${o}/>
     <g clip-path="url(#crest-clip)">${CREST_BODY[name]}${eyes}</g><circle cx="20" cy="20" r="18" fill="none" ${o}/>`;
 }
-const VIEWBOX = Object.fromEntries(CRESTS.map((n) => [`crest-${n}`, "0 0 40 40"]));
+const VIEWBOX = Object.fromEntries([...CRESTS, ...FAMILY_CRESTS].map((n) => [`crest-${n}`, "0 0 40 40"]));
 
 // Terrain fills: a base colour and a light repeating texture.
 const PATTERNS = `
@@ -184,5 +198,5 @@ export function icon(id, cls = "", title = null, colour = null) {
 
 /** A player's crest as an inline icon. */
 export function crest(player, index, cls = "") {
-  return icon(`crest-${player.crest || crestOf(index)}`, `crest ${cls}`.trim(), null, player.colour);
+  return icon(`crest-${player.crest || player.family || crestOf(index)}`, `crest ${cls}`.trim(), null, player.colour);
 }

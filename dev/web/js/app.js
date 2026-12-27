@@ -11,7 +11,7 @@ import { showRules } from "./rules.js";
 import { applyCommand } from "./commands.js";
 import { applyCardSets, CARD_SETS } from "./cardsets.js";
 import { commitmentOf } from "./dials.js";
-import { abilityWords, arrivesWords, MARK_WORDS, coloursWords, lendsWords, tellsWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, harbourName, placeName, themeLog } from "./words.js";
+import { abilityWords, arrivesWords, MARK_WORDS, coloursWords, lendsWords, tellsWords, W, ROLE_WORD, CURRENTS, rename, codeWords, baseWords, boostCostWords, boostWords, WHERE_WORDS, animalGlyph, FAMILY_GLYPH, harbourName, placeName, themeLog } from "./words.js";
 import { hostTable, joinTable, makeCode, cleanCode, shareLink } from "./net.js";
 import { submitReport, flushReports, sharing, setSharing, reportingAvailable, siteVersion, siteInfo, reportStatus } from "./reports.js";
 
@@ -24,6 +24,7 @@ const app = $("#app");
 const repo = (path) => new URL(`../../${path}`, import.meta.url).href;
 const SOURCES = {
   cards: [repo("cards/cards.csv")],
+  altFamilies: [repo("cards/families.csv")],
   hexes: [repo("board/hexes.csv")],
   terrain: [repo("board/terrain.csv")],
   buildings: [repo("board/buildings.csv")],
@@ -192,6 +193,10 @@ const END_REASON = { market: "the market ran dry", keys: "the waters reached the
 
 const SETUP_EXTRAS = { players: ["You", "Greedy AI"], seats: ["human", "greedy"], aiPace: "normal", map: "settled", cardSet: "v2" };
 
+const MOST_FAMILIES = Object.keys(E.FAMILIES).length;
+const FAMILY_CHOICES = [["off", "No families"], ["traits", "A family each, with its trait (test)"], ["elders", "A family each, with its trait and an Elder (test)"]];
+const familyChoice = () => (FAMILY_CHOICES.some(([v]) => v === store.get("canals.families")) ? store.get("canals.families") : "off");
+
 /** One seat per player name. Setups saved before seats existed were all hot-seat. */
 function fixSeats(cfg) {
   cfg.seats = cfg.players.map((_, i) => (SEATS[cfg.seats?.[i]] ? cfg.seats[i] : "human"));
@@ -218,6 +223,7 @@ function gameConfig(cfg) {
   const usual = Object.fromEntries(cardsFor(cfg).filter((r) => r.id).map(cardDef).filter((d) => d.deck !== "starting").map((d) => [d.id, d.copies]));
   const ids = new Set([...Object.keys(usual), ...Object.keys(out.market || {})]);
   if ([...ids].every((id) => (out.market?.[id] || 0) === (usual[id] || 0))) delete out.market;
+  if (out.players.length > MOST_FAMILIES) out.families = "off";   // there are four so far
   return out;
 }
 
@@ -295,7 +301,9 @@ function cardView(d, opts = {}) {
   const r = ROLES[d.role];
   // A card of two colours wears both on its band; one of any colour, all it may be.
   const band = d.also ? `background: linear-gradient(100deg, ${[d.role, ...d.also].map((x, i, a) => `var(--${ROLES[x].colour}) ${Math.round(100 * i / a.length + (i ? 4 : 0))}% ${Math.round(100 * (i + 1) / a.length - (i < a.length - 1 ? 4 : 0))}%`).join(", ")})` : null;
-  const glyph = animalGlyph(d.name);
+  // A family's own young have its shape: these cards are only ever shown to the family they belong to, but for the last turn's.
+  const kin = d.deck === "starting" && state && E.familiesOn(state) ? FAMILY_GLYPH[E.familyOf(state, opts.owner ?? viewerSeat() ?? state.current)] : null;
+  const glyph = kin || animalGlyph(d.name);
   const boostCost = boostCostWords(d);
   const tip = [d.flavour, showCodes ? null : `${d.baseText}${d.boostCostText ? ` · ${d.boostCostText}: ${d.boostText}` : ""}`].filter(Boolean).join("\n");
   return h("div", {
@@ -446,6 +454,7 @@ function renderSetup() {
             Object.entries(CARD_SETS).map(([v, x]) => h("option", { value: v, selected: (setup.cardSet || "v2") === v || null }, x.name)))),
         select("Choosing cards", "commit", [["off", "On your turn (as ever)"], ["dial", "All at once, with a dial (test)"]]),
         select("With dials, who acts first", "commitOrder", [["dial", "The lowest dial, ties from the lead"], ["table", "Round the table from the lead"]]),
+        select("Families (2 to 4 players)", "families", FAMILY_CHOICES),
         select("Network score", "networkScore", [["reach", "Reach (settled)"], ["crossings", "Crossings"]]),
         select("Income", "incomeMode", [["earn", "Earn pays your income (settled)"], ["round", "Passive, every round; Earn N = N money"]]),
         check("Dig anywhere (stranded ditches)", "connectionRequired", "Replaces the settled connection rule: a canal may be dug anywhere, and counts once something links it to the sea", true),
@@ -490,6 +499,7 @@ const STORY = [
 function frontSetup(players, seats) {
   const cfg = defaultSetup({ ...SETUP_EXTRAS, cardSet: store.get("canals.cardSet") || "v2", setupVersion: SETUP_VERSION });
   cfg.commit = store.get("canals.commit") === "dial" ? "dial" : cfg.commit;
+  cfg.families = familyChoice();
   cfg.players = players; cfg.seats = seats;
   cfg.aiPace = store.get("canals.setup")?.aiPace || "normal";
   cfg.seed = Math.floor(Math.random() * 1e6);
@@ -523,7 +533,10 @@ function renderHome() {
       h("select", { onchange: (e) => store.set("canals.cardSet", e.target.value) },
         Object.entries(CARD_SETS).map(([v, x]) => h("option", { value: v, selected: (store.get("canals.cardSet") || "v2") === v || null }, x.name)))),
       h("label", { class: "row", title: "Everyone chooses a card and how many to discard at the same time; then the lowest dial acts first." },
-        h("input", { type: "checkbox", checked: store.get("canals.commit") === "dial" || null, onchange: (e) => store.set("canals.commit", e.target.checked ? "dial" : "off") }), "Everyone chooses at once, with a dial (test)")),
+        h("input", { type: "checkbox", checked: store.get("canals.commit") === "dial" || null, onchange: (e) => store.set("canals.commit", e.target.checked ? "dial" : "off") }), "Everyone chooses at once, with a dial (test)"),
+      h("label", { class: "row", title: "Swans, Water shrews, Terrapins and Hermit crabs, dealt at random: 2 to 4 players. An Elder's boost asks for a Flock, Warren or Herd card, which the fair has from the set with four kinds on." }, h("span", { class: "muted" }, "Families"),
+        h("select", { class: "family-set", onchange: (e) => store.set("canals.families", e.target.value) },
+          FAMILY_CHOICES.map(([v, l]) => h("option", { value: v, selected: familyChoice() === v || null }, l))))),
     h("div", { class: "doors" },
       saved && !saved.over ? h("section", { class: "door resume" }, h("h2", {}, "Carry on"),
         h("p", {}, `Your game in round ${saved.round}, with ${saved.players.map((pl) => pl.name).join(", ")}.`),
@@ -542,6 +555,7 @@ function renderHome() {
           h("button", { onclick: () => {
             setup = defaultSetup(store.get("canals.setup"));
             setup.commit = store.get("canals.commit") === "dial" ? "dial" : "off";
+            setup.families = familyChoice();
             const set = store.get("canals.cardSet") || "v2";
             if (setup.cardSet !== set) chooseCardSet(set); else renderSetup();
             hostQuick();
@@ -745,7 +759,7 @@ function gameData(chosen = setup) {
     hexes: chosen.map === "stage1" && data.stage1Hexes?.length ? data.stage1Hexes
       : chosen.map === "alt-12x11" && data.altHexes?.length ? data.altHexes
       : chosen.map === "classic" && data.classicHexes?.length ? data.classicHexes : data.hexes,
-    buildings: data.buildings, tech: data.tech,
+    buildings: data.buildings, tech: data.tech, families: data.altFamilies,
   };
 }
 
@@ -755,6 +769,7 @@ async function startGame() {
   refreshPreview = null;
   stopAi();
   state = E.createGame(gameData(), gameConfig(setup));
+  if (setup.families !== "off" && setup.players.length > MOST_FAMILIES) toast(`There are ${MOST_FAMILIES} families so far, so this game of ${setup.players.length} plays without them.`);
   // The seat is kept on the player, so a saved game resumes with its computers.
   state.players.forEach((pl, i) => {
     if (setup.seats[i] === "remote") pl.remote = true;
@@ -963,6 +978,7 @@ function previewEffects(d, n, others = []) {
   const pair = d.boostCost.kind === "pair", fx = pair ? {} : resolveEffects(d, n, others);
   if (pair) for (const x of others) for (const [k, v] of Object.entries(resolveEffects(x, 0))) fx[k] = (fx[k] || 0) + v;
   if (!pair && n) for (const [k, v] of Object.entries(lent(others))) fx[k] = (fx[k] || 0) + v;
+  if (!pair && n && others.some((x) => hasColour(x, "earn")) && E.familyOf(state, viewerSeat() ?? state.current) === "shrews") fx.money = (fx.money || 0) + 1;   // always hungry
   const names = { drawNow: "cards drawn at once", money: "money", income: "income", keys: "keys", handSize: "hand size", dig: "dig", build: "build", buy: "buy",
     digDiscount: "−dig cost", buildDiscount: "−build cost", buyDiscount: "−card cost", trashAny: "trash", trashHand: "trash (hand)",
     trashDiscard: "trash (discard)", extraDraw: "extra draw", pearl: "pearl", pearlTrack: "pearl track",
@@ -1110,9 +1126,9 @@ function renderGame(newTurn = false) {
       const bc = d.boostCost, others = [...sel.discards].map((u) => E.def(state, u)), pair = bc.kind === "pair";
       // Held to a dial: exactly that many, whether or not they pay the boost.
       const pays = legalDiscards(d, others), wasted = held && !pair && n > 0 && !pays;
-      const legal = pair ? pays : held ? n === held.n : legalDiscardCount(d, n);
+      const legal = pair ? pays : held ? n === held.n : bc.kind === "colour" || bc.kind === "friend" ? pays : legalDiscardCount(d, n);
       const left = pair && n ? p.hand.length - 1 - n : 0;
-      const need = bc.kind === "fair" ? "Its boost is paid from the market, not from your hand: play it first." : pair ? "Click two other cards: both are played at once, without their boosts, and the rest of your hand is discarded." : bc.kind === "threshold" ? `Boost: discard exactly ${bc.n}.` : bc.kind === "scalar" ? "Boost: discard any number — scales per card." : noDiscards(d) ? "It works alone: the rest of your hand is discarded, and lends nothing." : "No boost on this card.";
+      const need = bc.kind === "fair" ? "Its boost is paid from the market, not from your hand: play it first." : pair ? "Click two other cards: both are played at once, without their boosts, and the rest of your hand is discarded." : bc.kind === "threshold" ? `Boost: discard exactly ${bc.n}.` : bc.kind === "scalar" ? "Boost: discard any number — scales per card." : bc.kind === "colour" || bc.kind === "friend" ? `Boost: ${boostCostWords(d).replace(/^D/, "d")}.` : noDiscards(d) ? "It works alone: the rest of your hand is discarded, and lends nothing." : "No boost on this card.";
       controls = h("div", { class: "controls" },
         held ? dialLine(held, p, n) : null,
         h("p", {}, h("b", {}, displayName(d)), " — ", need, bc.kind !== "none" && bc.kind !== "fair" && !pair ? " Click other cards to discard them." : ""),
@@ -1143,7 +1159,7 @@ function renderGame(newTurn = false) {
     for (const uid of p.hand) {
       hand.append(cardView(E.def(state, uid),
         redrawing ? { key: `c${uid}`, cls: "clickable", badge: "redraw?", onclick: () => { redrawing = false; act({ type: "pearl", kind: "redraw", uid }); } }
-        : trashHand ? { key: `c${uid}`, cls: "clickable trashable", badge: "trash?", onclick: () => act({ type: "trash", uid, from: "hand" }) } : { key: `c${uid}`, cls: "dim" }));
+        : trashHand && E.canTrash(state, uid, "hand").ok ? { key: `c${uid}`, cls: "clickable trashable", badge: "trash?", onclick: () => act({ type: "trash", uid, from: "hand" }) } : { key: `c${uid}`, cls: "dim" }));
     }
     const played = t.played ? E.def(state, t.played) : null;
     controls = h("div", { class: "controls" },
@@ -1171,7 +1187,7 @@ function renderGame(newTurn = false) {
   const discardPile = !me ? null : h("details", { class: "pile", open: trashDisc || null },
     h("summary", {}, `Discard pile (${me.discard.length})${trashDisc ? " — click a card to trash it" : ""}`),
     h("div", { class: "hand mini" }, me.discard.map((uid) => cardView(E.def(state, uid),
-      trashDisc ? { key: `c${uid}`, cls: "clickable trashable", onclick: () => act({ type: "trash", uid, from: "discard" }) } : { key: `c${uid}` }))));
+      trashDisc && E.canTrash(state, uid, "discard").ok ? { key: `c${uid}`, cls: "clickable trashable", onclick: () => act({ type: "trash", uid, from: "discard" }) } : { key: `c${uid}` }))));
 
   // Market
   const canBuy = acting && t.phase === "resolve" && t.pool.buy > 0;
@@ -1229,6 +1245,7 @@ function renderGame(newTurn = false) {
         pl.takenOver ? h("span", { class: "muted" }, " · computer, until they rejoin")
           : pl.ai ? h("span", { class: "muted" }, " · computer") : null,
         seatBadge(i), h("span", { class: "ptotal", title: "the score if the game ended now" }, count(sc.total, `score-${i}`), " pts")),
+      familyLine(i),
       lastTurnLine(i),
       h("div", { class: "player-row" }, scoreWheel(sc, 74, i),
         h("div", {}, statLine(pl, i, true),
@@ -1322,7 +1339,7 @@ function animateLastTurn() {
   if (d) {
     const wrap = document.querySelector(".board-wrap");
     const pop = h("div", { class: "played-pop", style: `--pc:${pl.colour}` },
-      h("div", { class: "who" }, crest(pl, rec.player), `${pl.name} plays`), cardView(d, { compact: true }),
+      h("div", { class: "who" }, crest(pl, rec.player), `${pl.name} plays`), cardView(d, { compact: true, owner: rec.player }),
       h("div", { class: "what" }, lastTurnSummary(rec.player)?.text || ""));
     wrap?.append(pop);
     setTimeout(() => pop.classList.add("out"), 900 + acts.length * STEP_MS);
@@ -1550,7 +1567,14 @@ function myPanel(me, vi) {
     h("div", { class: "player-row" }, scoreWheel(sc, 132, vi), lanes),
     E.techOn(state) ? lodgeView(vi) : null,
     prizeView());
-  return { stats, extra };
+  return { stats: h("div", {}, familyLine(vi, true), stats), extra };
+}
+
+/** A player's family and its trait: in full on their own panel, the trait on hover elsewhere. */
+function familyLine(i, full = false) {
+  const f = E.FAMILIES[E.familyOf(state, i)];
+  if (!f) return null;
+  return h("div", { class: "family-line", title: full ? null : f.text }, h("b", {}, f.name), ` · ${f.trait}`, full ? [". ", f.text] : "");
 }
 
 /** What a lodge slot is, in a sentence: its building, its state for player pi, its craft and income. */
@@ -1667,7 +1691,8 @@ function commitControls(hand, me, vi, acting) {
   if (sel.play === null || !p.hand.includes(sel.play)) { sel.play = null; return h("div", { class: "controls" }, h("p", {}, "Choose the card you will play this round. Nobody sees it until everyone has chosen.")); }
   const d = E.def(state, sel.play), pair = d.boostCost.kind === "pair", fixed = noDiscards(d), max = p.hand.length - 1;
   if (sel.dial === undefined || (fixed && sel.dial !== "paw") || (sel.dial !== "paw" && sel.dial > max)) sel.dial = 0;
-  const pays = (n) => n === 0 || (d.boostCost.kind === "colour" ? n === 1 && p.hand.some((u) => u !== sel.play && hasColour(E.def(state, u), d.boostCost.role)) : legalDiscardCount(d, n));
+  const pays = (n) => n === 0 || (d.boostCost.kind === "colour" ? n === 1 && p.hand.some((u) => u !== sel.play && hasColour(E.def(state, u), d.boostCost.role))
+    : d.boostCost.kind === "friend" ? n === 1 && p.hand.some((u) => u !== sel.play && E.def(state, u).kind === d.boostCost.of) : legalDiscardCount(d, n));
   const stop = (v, label, title) => h("button", { class: `dial-stop${sel.dial === v ? " on" : ""}`, role: "radio", "aria-checked": sel.dial === v ? "true" : "false", title, onclick: () => { sel.dial = v; renderGame(); } }, label);
   return h("div", { class: "controls" },
     h("div", { class: "dial", role: "radiogroup", "aria-label": "How many cards you will discard" },

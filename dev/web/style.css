@@ -641,3 +641,4 @@ svg.board { touch-action: pan-y; }
 .mark-token svg { width: .9rem; height: .9rem; }
 .controls .row button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 700; }
 .card-name.long { font-size: .86em; letter-spacing: -.02em; }
+.family-line { font-size: .88em; line-height: 1.35; margin: 2px 0 6px; }

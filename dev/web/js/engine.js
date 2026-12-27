@@ -329,10 +329,55 @@ export const btype = (state, id) => state.buildingTypes.find((b) => b.id === id)
  */
 export const STATE_VERSION = 10;
 
+// --------------------------------------------------------------------------- //
+// Families (docs/species-and-cards.md 6, rule families): each player is one, dealt
+// at random. "traits": its trait alone; "elders": and its Elder, a card in place of a
+// starting one (cards/families.csv), which is swapped for the next each time the
+// tide turns. state.players[i].family; none of it is there when the rule is off.
+// --------------------------------------------------------------------------- //
+
+export const FAMILIES = {
+  swans: { name: "Swans", one: "Swan", trait: "Our reach of the river", inPlaceOf: "start-build-1",
+    text: "Once in each other family's turn, when it digs from one of your canals and none of its own, it pays you 1 money." },
+  shrews: { name: "Water shrews", one: "Water shrew", trait: "Always hungry", inPlaceOf: "start-earn-1",
+    text: "When you discard an Earn card for a boost, take 1 money." },
+  terrapins: { name: "Terrapins", one: "Terrapin", trait: "In no hurry", inPlaceOf: "start-earn-1",
+    text: "Each card you keep counts as two on your pearl track." },
+  hermits: { name: "Hermit crabs", one: "Hermit crab", trait: "A better shell", inPlaceOf: "start-buy-1",
+    text: "You may build where every place is taken if one of the buildings is yours: yours comes off first, and you take 2 money for it. You keep its craft and income, and lose its points. Not in a spring village, and not a camp or a quarry." },
+};
+/** What the Hermit crabs take for a building that comes off. */
+export const OLD_SHELL = 2;
+/** With families on, the other starting cards are the family's own young, by what they do. */
+export const KIN = { "start-buy-1": "Bargainer", "start-buy-2": "Trader", "start-dig-1": "Digger", "start-dig-2": "Scout", "start-build-1": "Builder", "start-earn-1": "Gatherer" };
+export const familiesOn = (state) => state.config.families === "traits" || state.config.families === "elders";
+export const familyOf = (state, pi) => state.players[pi]?.family;
+const isFamily = (state, pi, id) => state.players[pi]?.family === id;
+const elderStage = (state) => (state.config.tides && state.config.inlandMilestone !== "none" ? state.tide || 1 : 1);
+
+/** A family for each seat: config.familySeats, else dealt from the seed, apart from the game's own shuffles. */
+function dealFamilies(cfg, n) {
+  const all = Object.keys(FAMILIES);
+  if (n > all.length) throw new Error(`there are only ${all.length} families so far: play without them at ${n} players`);
+  if (cfg.familySeats) return cfg.familySeats;
+  return shuffle({ rng: ((Number(cfg.seed) || 1) ^ 0x5f3759df) >>> 0 }, all).slice(0, n);
+}
+
+/** The tide has turned: every Elder grows. The card list is copied, as look-ahead copies of a game share it. */
+function growElders(state) {
+  if (state.config.families !== "elders") return;
+  const cards = { ...state.cards };
+  for (const [uid, id] of Object.entries(cards)) if (id.startsWith("elder-")) cards[uid] = id.replace(/\d$/, elderStage(state));
+  state.cards = cards;
+}
+
 export function createGame(data, config = {}) {
   const cfg = { ...DEFAULTS, ...config };
   const defs = {};
   for (const row of data.cards) if (row.id) defs[row.id] = cardDef(row);
+  const families = ["traits", "elders"].includes(cfg.families) ? dealFamilies(cfg, cfg.players?.length || 2) : null;
+  if (families) for (const [id, name] of Object.entries(KIN)) if (defs[id]) defs[id] = { ...defs[id], name, flavour: "" };
+  const elders = families && cfg.families === "elders" ? data.families || [] : [];
 
   const state = {
     version: STATE_VERSION,   // 10: split market, tiers, market clock, game end by trigger; 9: resource cubes and pearls; 8: board grows with players; 7: inland milestone; 6: building types; 5: building materials; 4: canals join at corners and start at harbour mouths
@@ -388,12 +433,14 @@ export function createGame(data, config = {}) {
 
   const startingDeck = cfg.startingDeck ||
     Object.fromEntries(Object.values(defs).filter((d) => d.deck === "starting").map((d) => [d.id, 1]));
+  for (const row of elders) defs[row.id] = cardDef(row);
   const names = cfg.players && cfg.players.length ? cfg.players : ["Player 1", "Player 2"];
   state.harbours = cfg.ownHarbours ? assignHarbours(state.board, names.length) : [];   // own harbours, by seat
   dealTokens(state);
   names.forEach((name, i) => {
     const deck = [];
-    for (const [id, n] of Object.entries(startingDeck)) for (let k = 0; k < n; k++) if (defs[id]) deck.push(mint(id));
+    const kin = families && FAMILIES[families[i]], elder = `elder-${families?.[i]}-1`;
+    for (const [id, n] of Object.entries(startingDeck)) for (let k = 0; k < n; k++) if (defs[id]) deck.push(mint(k === 0 && id === kin?.inPlaceOf && defs[elder] ? elder : id));
     const p = {
       name, colour: PLAYER_COLOURS[i % PLAYER_COLOURS.length],
       draw: shuffle(state, deck), hand: [], discard: [], play: [],
@@ -402,6 +449,7 @@ export function createGame(data, config = {}) {
       stats: { turns: 0, boosted: 0, discarded: 0, digs: 0, builds: 0, buys: 0, earns: 0, trashed: 0,
         spent: 0, earned: 0, discoveries: 0, rent: 0, hauled: {}, playedByRole: {}, builtByType: {} },
     };
+    if (families) p.family = families[i];
     state.players.push(p);
     drawTo(state, p, p.handSize);
   });
@@ -427,6 +475,7 @@ export function createGame(data, config = {}) {
   restock(state);
 
   log(state, `Game start: ${names.join(", ")}. Seed ${cfg.seed}.`);
+  if (families) state.players.forEach((p) => log(state, `${p.name} leads the ${FAMILIES[p.family].name}.`));
   startTurn(state);
   // The harbour draft: the last seat chooses first, then back to the first seat.
   if (cfg.ownHarbours && cfg.harbourDraft && state.harbours.length) {
@@ -876,6 +925,9 @@ export function asIfTurn(state, i, rng) {
   return c;
 }
 
+/** A family's trait was used once. */
+function countTrait(p) { p.stats.trait = (p.stats.trait || 0) + 1; }
+
 function gain(p, n) { p.money += n; p.stats.earned += n; }
 
 /** Earn: collect your income (settled), or N flat money under the passive-income alternative. */
@@ -1016,6 +1068,8 @@ export function playCard(state, uid, discardUids = [], board = null) {
   if (lenders.length) p.stats.lent = (p.stats.lent || 0) + lenders.length;
   // A boost paid from the fair: animals sent home while the card is resolved (sendHome).
   if (!board && !pair && d.boostCost.kind === "fair") { t.pool.home = d.boostCost.n; t.homeFor = d.id; }
+  // Always hungry (Water shrews): an Earn card discarded for a boost brings a shell.
+  if (p.family === "shrews" && !pair && !alone && !wasted && rest.some((u) => hasColour(def(state, u), "earn"))) { gain(p, 1); countTrait(p); }
   t.effects = fx;
   p.stats.turns++;
   p.stats.playedByRole[d.role] = (p.stats.playedByRole[d.role] || 0) + 1;
@@ -1164,11 +1218,29 @@ export function digCost(state, ek, pi = state.current) {
       .map((h) => Math.max(0, b.terrain[h.terrain].digCost + Math.min(0, b.features?.[h.feature]?.digMod || 0)));
     if (plain.length) cost = Math.min(cost, Math.max(...plain));
   }
-  if (pi === state.current && (state.turn?.pool?.freeDig || 0) > 0) return 0;   // a Burrow's free dig
+  const swans = swanOwed(state, ek, pi).length;
+  if (pi === state.current && (state.turn?.pool?.freeDig || 0) > 0) return swans;   // a Burrow's free dig
   let c = Math.max(0, cost - (state.turn?.pool?.digDiscount || 0) - camp);
   // Dredging (technology): your first dig each turn costs 1 less, never below 1.
   if (c > 1 && state.tech && pi === state.current && !(state.turn?.actions || []).some((a) => a.type === "dig") && hasTech(state, pi, "dredging")) c -= 1;
-  return c;
+  return c + swans;
+}
+
+/**
+ * Our reach of the river (Swans): the families paid 1 by a dig here, once in each
+ * other family's turn: it joins a canal of theirs and nothing of the digger's own.
+ */
+export function swanOwed(state, ek, pi = state.current) {
+  if (!familiesOn(state)) return [];
+  const cs = edgeCorners(ek), paid = pi === state.current ? state.turn?.swans || [] : [], link = linkedNetwork(state);
+  const theirs = state.players.map((_, q) => q).filter((q) => q !== pi && isFamily(state, q, "swans") && !paid.includes(q)
+    && cs.some((c) => ownCanalCorners(state, q, link).has(c)));
+  return theirs.length && cs.some((c) => ownCorners(state, pi, link).has(c)) ? [] : theirs;
+}
+/** The corners on pi's linked canals, its harbour's mouths left out. */
+function ownCanalCorners(state, pi, link) {
+  const e = netEntry(state), hold = link === e.link ? (e.canals ||= {}) : {};
+  return (hold[pi] ||= new Set(Object.entries(state.dug).filter(([ek, o]) => o === pi && link.edges.has(ek)).flatMap(([ek]) => edgeCorners(ek))));
 }
 
 export function canDig(state, ek) {
@@ -1194,7 +1266,7 @@ export function dig(state, ek) {
   const ok = canDig(state, ek);
   if (!ok.ok) return ok;
   const t = state.turn, p = currentPlayer(state), e = state.board.edges[ek];
-  const cost = digCost(state, ek);
+  const cost = digCost(state, ek), swans = swanOwed(state, ek);
   const before = networkHexes(state);
   if ((t.pool.freeDig || 0) > 0) { t.pool.freeDig--; p.stats.freeDigs = (p.stats.freeDigs || 0) + 1; }
   t.pool.dig--;
@@ -1202,7 +1274,8 @@ export function dig(state, ek) {
   state.dug[ek] = state.current;
   NET_CACHE.delete(state.dug);
   t.actions.push({ type: "dig", edge: ek, cost });
-  log(state, `${p.name} digs the ${e.a}|${e.b} border for ${cost}.`);
+  log(state, `${p.name} digs the ${e.a}|${e.b} border for ${cost}${swans.length ? `, 1 of it to ${swans.map((q) => state.players[q].name).join(" and ")}: it starts from the Swans' canals` : ""}.`);
+  for (const q of swans) { (t.swans ||= []).push(q); gain(state.players[q], 1); countTrait(state.players[q]); }
 
   // Discoveries: taken by the dig that opens the hex, including hexes that
   // light up because this dig linked a stranded chain to the sea.
@@ -1255,6 +1328,7 @@ export function checkTides(state) {
   };
   if (state.tide === 1 && state.inlandOpen) {
     state.tide = 2;
+    growElders(state);
     const n = leave(m.stack, "coastal");
     log(state, `The second tide: ${n} coastal tier-1 cards leave the game; the coastal deck is tier 2 from now.`);
   }
@@ -1263,6 +1337,7 @@ export function checkTides(state) {
     const village = Object.values(state.board.hexes).some((h) => h.isKey && h.band === "highland" && net.has(h.key));
     if (village || !m.stack.length) {
       state.tide = 3;
+      growElders(state);
       const n = leave(m.inland, "inland") + leave(m.stack, "inland");
       log(state, `The third tide${village ? ": a highland village is on the network" : ": the coastal deck is spent"}. The highland opens to starting dig cards; ${n} inland tier-1 cards leave the game.`);
       if (village) reward("third");
@@ -1494,7 +1569,7 @@ export function buildPrice(state, hk, typeId, pi = state.current, haul = undefin
   const h = state.board.hexes[hk];
   const cfg = state.config, bt = btype(state, typeId);
   const here = state.buildings[hk] || [];
-  const storey = h.slots > 0 && here.length >= h.slots ? state.config.storeyCost || 0 : 0;   // Second storey: the second building costs more
+  const storey = h.slots > 0 && here.length >= h.slots && !oldShell(state, hk, pi) ? state.config.storeyCost || 0 : 0;   // Second storey: the second building costs more
   const base = state.board.terrain[h.terrain].buildCost + bt.extraCost + storey;
   const off = state.turn?.pool?.buildDiscount || 0;
   // Scaffolding (technology): every site 1 less, never below 1.
@@ -1610,13 +1685,14 @@ export function canBuild(state, hk, typeId, haul = undefined, slotId = undefined
   // Second storey (technology): one more building on a hex where you have one.
   const storey = state.tech && here.length === h.slots && h.slots > 0 && here.some((b) => b.p === state.current)
     && here.filter((b) => b.p === state.current).length < 2 && hasTech(state, state.current, "storey");
-  if (here.length >= h.slots && !storey) return fail("no free slot");
+  const shell = storey ? null : oldShell(state, hk);
+  if (here.length >= h.slots && !storey && !shell) return fail("no free slot");
   if (h.isKey && state.config.villageSlots > 0 && here.some((b) => b.p === state.current)) return fail("you already have a building in this village");
   if (inlandClosed(state) && isInland(state, hk)) return fail("inland: closed until the inland milestone");
   if (state.config.buildNeedsNetwork && !networkHexes(state).has(hk)) return fail("must be on the canal network");
   if (state.config.buildNeedsOwnCanal && !ownCanalAt(state, hk, state.current)) return fail("you may build only where one of your own linked canals runs");
   if (bt.site && h.material !== bt.site) return fail(`a ${bt.name} goes only on a ${TERRAIN_WORD[bt.site]}`);
-  if (state.config.sourceFirst && bt.extracts && here.length) return fail(`a ${bt.name} must be the first building on its hex`);
+  if (state.config.sourceFirst && bt.extracts && here.length > (shell ? 1 : 0)) return fail(`a ${bt.name} must be the first building on its hex`);
   if (canalsAround(state, hk) < bt.minCanals) return fail(`${bt.name} needs ${bt.minCanals}+ canals around it`);
   if (state.tech) {
     const list = buildSlots(state, state.current, bt.id);
@@ -1632,6 +1708,20 @@ export function canBuild(state, hk, typeId, haul = undefined, slotId = undefined
   return OK;
 }
 
+/**
+ * A better shell (Hermit crabs): the building of pi's that would come off so that
+ * another can go where every place is taken; the one worth least. Null where the
+ * trait has nothing to do. A second storey, where there is that craft, comes first.
+ */
+export function oldShell(state, hk, pi = state.current) {
+  if (!isFamily(state, pi, "hermits")) return null;
+  const h = state.board.hexes[hk], here = state.buildings[hk] || [], mine = here.filter((b) => b.p === pi);
+  if (!h || h.isKey || h.slots <= 0 || here.length < h.slots) return null;
+  if (here.length === h.slots && mine.length === 1 && hasTech(state, pi, "storey")) return null;
+  return mine.filter((b) => !btype(state, b.type).extracts)
+    .reduce((a, b) => (!a || buildingVP(state, hk, b) < buildingVP(state, hk, a) ? b : a), null);
+}
+
 export function build(state, hk, typeId, slotId = undefined) {
   const ok = canBuild(state, hk, typeId, undefined, slotId);
   if (!ok.ok) return ok;
@@ -1639,7 +1729,7 @@ export function build(state, hk, typeId, slotId = undefined) {
   const t = state.turn, p = currentPlayer(state), h = state.board.hexes[hk];
   const slot = state.tech ? pickSlot(state, state.current, bt.id, slotId) : null;
   const price = buildPrice(state, hk, bt.id);
-  const cost = price.total;
+  const cost = price.total, shell = oldShell(state, hk);
   t.pool.build--;
   p.money -= cost; p.stats.spent += cost; p.stats.builds++;
   // Hauling "tolls": pay each source's owner, each canal's owner and the bank; a Lock's owner earns from the bank.
@@ -1654,6 +1744,7 @@ export function build(state, hk, typeId, slotId = undefined) {
       o.money += x.fee; o.stats.rent = (o.stats.rent || 0) + x.fee;
     }
   }
+  if (shell) { state.buildings[hk] = state.buildings[hk].filter((b) => b !== shell); gain(p, OLD_SHELL); countTrait(p); }
   (state.buildings[hk] ||= []).push({ p: state.current, type: bt.id });
   if (state.config.materials && bt.extracts && h.material) state.cubes[hk] = bt.yield;
   p.stats.builtByType[bt.id] = (p.stats.builtByType[bt.id] || 0) + 1;
@@ -1689,6 +1780,7 @@ export function build(state, hk, typeId, slotId = undefined) {
     p.handSize = Math.min(state.config.handSizeCap, p.handSize + bt.handSize);
     extras.push(`hand size ${p.handSize}`);
   }
+  if (shell) extras.push(`in place of their ${btype(state, shell.type).name}, +${OLD_SHELL} money`);
   if (price.picks.length) extras.unshift(price.picks.map((x) => cubeNote(state, x)).join("; "));
   if (state.config.materials && h.material && state.config.hauling !== "tolls") {
     extras.push(bt.extracts ? `${bt.yield} ${h.material} on the hex` : `the ${TERRAIN_WORD[h.material]} is used up`);
@@ -2043,6 +2135,7 @@ export function canTrash(state, uid, source) {
   if (!list.includes(uid)) return fail("card not there");
   const specific = source === "hand" ? "trashHand" : "trashDiscard";
   if ((t.pool[specific] || 0) + (t.pool.trashAny || 0) < 1) return fail("no trash available");
+  if (def(state, uid).abilities?.includes("elder")) return fail("an Elder never leaves the family");
   if (state.config.trashFloor > 0 && ownedCards(p).length <= state.config.trashFloor) return fail(`no trashing below ${state.config.trashFloor} cards`);
   return OK;
 }
@@ -2202,7 +2295,10 @@ export function endTurn(state) {
   const t = state.turn, p = currentPlayer(state);
   if (t.phase !== "resolve") return fail("play a card first");
   // Still in hand (not played, discarded or trashed), plus the card's +nPT.
-  const kept = p.hand.length + (t.pool.pearlTrack || 0);
+  // In no hurry (Terrapins): each card kept counts as two.
+  const slow = p.family === "terrapins" && !t.forage ? p.hand.length : 0;
+  const kept = p.hand.length + (t.pool.pearlTrack || 0) + slow;
+  if (slow) countTrait(p);
   p.discard.push(...p.play);
   p.play = [];
   drawTo(state, p, p.handSize + (t.pool.extraDraw || 0));

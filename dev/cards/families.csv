@@ -1,0 +1,13 @@
+id,deck,name,role,base,boost_cost,boost,cost,vp,copies,ability,flavour,notes
+elder-swans-1,starting,Swan Elder,Build,Build 1,XFlock,+1B,,,0,elder,Knows where the bank will hold.,"docs/species-and-cards.md 6.2: in place of the Water Vole. One row a tide; the card is swapped for the next when the tide turns"
+elder-swans-2,starting,Swan Elder,Build,Build 1. -1BC,XFlock,+1B,,,0,elder,Knows where the bank will hold.,The second tide
+elder-swans-3,starting,Swan Elder,Build,Build 2. -1BC,XFlock,+1B,,,0,elder,Knows where the bank will hold.,The third tide
+elder-shrews-1,starting,Shrew Elder,Earn,Earn 1,XHerd,+3M,,,0,elder,Has eaten twice since you sat down.,In place of the Oyster
+elder-shrews-2,starting,Shrew Elder,Earn,Earn 1. +1M,XHerd,+3M,,,0,elder,Has eaten twice since you sat down.,An Earn has nothing to make cheaper: a shell more instead
+elder-shrews-3,starting,Shrew Elder,Earn,Earn 2. +1M,XHerd,+3M,,,0,elder,Has eaten twice since you sat down.,
+elder-terrapins-1,starting,Terrapin Elder,Earn,Earn 1,XHerd,+2PT,,,0,elder,Remembers the river when it was rain.,In place of the Oyster
+elder-terrapins-2,starting,Terrapin Elder,Earn,Earn 1. +1M,XHerd,+2PT,,,0,elder,Remembers the river when it was rain.,
+elder-terrapins-3,starting,Terrapin Elder,Earn,Earn 2. +1M,XHerd,+2PT,,,0,elder,Remembers the river when it was rain.,
+elder-hermits-1,starting,Hermit Crab Elder,Buy,Buy 1,XWarren,-2CC,,,0,elder,On the ninth shell and still looking.,In place of the Hermit Crab card (the Seal was the better card to keep)
+elder-hermits-2,starting,Hermit Crab Elder,Buy,Buy 1. -1CC,XWarren,-2CC,,,0,elder,On the ninth shell and still looking.,
+elder-hermits-3,starting,Hermit Crab Elder,Buy,Buy 2. -1CC,XWarren,-2CC,,,0,elder,On the ninth shell and still looking.,

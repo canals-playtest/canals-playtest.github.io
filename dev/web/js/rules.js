@@ -4,7 +4,7 @@
 // The pictures are the table's own drawing: map snapshots of staged games in
 // progress (scenes.js) and the lodge, with what lies under each token.
 import { KINDS } from "./notation.js";
-import { icon, ROLE_ICON, hasSymbol } from "./sprites.js";
+import { icon, crest, ROLE_ICON, hasSymbol } from "./sprites.js";
 import * as E from "./engine.js";
 import { rename, codeWords, harbourName } from "./words.js";
 import { renderExcerpt, renderTechBoard } from "./board.js";
@@ -54,6 +54,7 @@ export function rulesView(game, extra = {}) {
   const typed = c.buildingTypes && types.length > 1;
   const mats = !!c.materials;
   const tolls = mats && c.hauling === "tolls";
+  const families = E.familiesOn(game), elders = c.families === "elders";
   const dealt = Object.values(game.defs || {}), twoColours = dealt.some((d) => d.also), pearlPrices = dealt.some((d) => d.pearls), lends = dealt.some((d) => d.lends), arrives = dealt.some((d) => d.arrives), tells = dealt.some((d) => d.tells), home = dealt.some((d) => d.boostCost.kind === "fair"), follows = dealt.some((d) => d.base.some((e) => e.kind === "follow")), marks = dealt.some((d) => d.base.some((e) => e.kind === "mark")), kinds = dealt.some((d) => d.kind);
   const lodge = !!(game.tech && c.techBoard && c.techBoard !== "off");
   const terrain = game.board.terrain;
@@ -86,7 +87,7 @@ export function rulesView(game, extra = {}) {
   const multOf = (n) => (steps ? steps.filter(([at]) => n >= at).pop()?.[1] ?? 1 : n);
 
   const sections = [
-    ["goal", "Four currents"], ["stuff", "What you hold"], ["setup", "Setting up"], ["turn", "A turn"],
+    ["goal", "Four currents"], ["stuff", "What you hold"], ["setup", "Setting up"], ...(families ? [["families", "Families"]] : []), ["turn", "A turn"],
     ["map", "The land"], ["dig", "Digging canals"], ["water", "Open water"], ["build", "Building"],
     ...(lodge ? [["lodge", "Your lodge"]] : []), ...(mats ? [["resources", "Wood and stone"]] : []),
     ["market", "The market"], ["money", c.pearls ? "Money and pearls" : "Money"],
@@ -218,6 +219,8 @@ export function rulesView(game, extra = {}) {
           ? ["Choose harbours, the last seat first. ", `A deep harbour, two canals or more nearer the meadows than most, costs ${c.harbourPremium} of your money. `, "Unchosen harbours belong to nobody."]
           : "Each player takes a harbour, spread along the coast in seat order. Any others belong to nobody.") : null,
         lodge && c.startingTech ? h("li", {}, "In seat order, each player opens one inner slot of their lodge: its craft is theirs from the start (see Your lodge). No two players the same.") : null,
+        families ? h("li", {}, "Deal each player a family, face up",
+          elders ? ", with its Elder in place of one starting card" : "", ". You know yours before you choose a harbour.") : null,
         c.deckSizes ? h("li", {}, "Fewer players use fewer animals. Before shuffling, set copies aside until each deck holds:",
           h("table", { class: "steps" }, h("tr", {}, h("th", {}, "Players"), [2, 3, 4, 5].map((n) => h("td", {}, n))),
             String(c.deckSizes).split(",").map((part) => part.split("=").map((x) => x.trim())).filter(([d, v]) => d && v)
@@ -227,6 +230,13 @@ export function rulesView(game, extra = {}) {
           "Do the same with the meadow cards for the ", h("b", {}, "meadow deck"), `. Lay ${c.displaySize} coast cards face up. `,
           split ? `The meadow deck waits face down until the meadows open${tides ? " at the second tide" : ""}.` : "The meadow deck waits until the meadows open, then shuffles into the coast deck."),
         mats && !tolls ? h("li", {}, `Fill the import market: ${String(c.marketTrack || "").split(",").length} cubes each of clay, wood and stone.`) : null)),
+
+    families ? sec("families",
+      h("p", {}, "Each player leads a family of its own, with a trait that is always on."),
+      h("div", { class: "glossary" }, Object.entries(E.FAMILIES).map(([id, f], k) =>
+        item(crest({ colour: E.PLAYER_COLOURS[k], family: id }, k), `${f.name}: ${f.trait.toLowerCase()}.`, f.text))),
+      elders ? h("p", {}, h("b", {}, "Elders. "), "Each family has an Elder in its deck in place of one starting card. It grows: in the first tide it does its work once, in the second it does it better (1 cheaper, or 1 money more), and in the third twice. ",
+        "Discard one animal of the kind it asks for to boost it. An Elder never leaves your deck, and like your other starting cards it counts for no current.") : null) : null,
 
     // ---------------------------------------------------------------- a turn
     sec("turn",

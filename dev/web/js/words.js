@@ -93,6 +93,7 @@ export function boostCostWords(d) {
   if (bc.kind === "fair") return bc.n === 1 ? "Send an animal home from the market" : `Send up to ${bc.n} animals home from the market`;
   if (bc.kind === "pair") return `Choose ${bc.n === 2 ? "two" : bc.n} other cards in your hand`;
   if (bc.kind === "colour") return `Discard ${bc.role === "earn" ? "an" : "a"} ${ROLE_WORD[bc.role]} card`;
+  if (bc.kind === "friend") return `Discard a ${KINDS[bc.of].label} card`;
   return `Discard ${plural(bc.n, "card")}`;
 }
 
@@ -157,9 +158,12 @@ const ANIMAL = {
   Bumblebee: "🐝", "Black Rat": "🐀", Nuthatch: "🐦", Stoat: "🦡",
   Reindeer: "🦌", "Paper Wasp": "🐝", Bear: "🐻", Sandpiper: "🐦", Lemming: "🐁", Starling: "🐦", Weasel: "🦡", Crane: "🦩",
   "Ant Queen": "🐜", Aurochs: "🐂",
+  "Swan Elder": "🦢", "Shrew Elder": "🐁", "Terrapin Elder": "🐢", "Hermit Crab Elder": "🦀",
   Sparrowhawk: "🦅", Wolf: "🐺", Bellwether: "🐏", "Orb Spider": "🕷", Polecat: "🦡",
   "Wood Mouse": "🐁", "Queen Bee": "🐝", "Pine Marten": "🦡", "Wild Goose": "🦢", Peacock: "🦚",
 };
+/** A family's own young have its shape (engine KIN: Digger, Trader...). */
+export const FAMILY_GLYPH = { swans: "🦢", shrews: "🐁", terrapins: "🐢", hermits: "🦀" };
 export const animalGlyph = (name) => ANIMAL[name] || null;
 
 // --------------------------------------------------------------------------- //

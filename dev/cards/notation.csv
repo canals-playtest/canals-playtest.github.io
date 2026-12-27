@@ -31,6 +31,9 @@ XB,discard a Build card,Discard a Build (green) card from your hand,discard
 XC,discard a Buy card,Discard a Buy (blue) card from your hand,discard
 XE,discard an Earn card,Discard an Earn (yellow) card from your hand,discard
 XS,discard a Special card,Discard a Special (purple) card from your hand,discard
+XFlock,discard a Flock card,Discard a Flock card from your hand,discard
+XWarren,discard a Warren card,Discard a Warren card from your hand,discard
+XHerd,discard a Herd card,Discard a Herd card from your hand,discard
 -1CC,-1 card cost,Reduce the cost of a card you buy by 1,discount
 -2CC,-2 card cost,Reduce the cost of a card you buy by 2,discount
 -1DC,-1 dig cost,Reduce the cost of a dig by 1,discount
